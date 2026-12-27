@@ -2,7 +2,8 @@
 
     greybox run -- <command> [arguments]
     greybox run -- agent --print "Fix the date parser in src/time.ts. ..."
-    greybox run -- agent --print < task.md
+    greybox run -- agent --print "$(cat task.md)"
+    greybox run -- agent --print < task.md      # if the agent reads its input
 
 - Arguments and piped input are translated on the way in, and piped output on
   the way out, so write the task with the real names. The path of the
@@ -43,6 +44,20 @@ names. greybox warns about files that contain a term.
 
 An agent that keeps its login in the system's password store needs a key or a
 login of its own: run it once with `greybox run -- <agent>` and sign in there.
+Some agents use a file instead when they believe to be in an SSH session.
+
+Example that was tested, for the Antigravity CLI (`agy`):
+
+    [run]
+    home = [
+      "~/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+      "~/.gemini/antigravity-cli/cache/onboarding.json",
+      "~/.gemini/antigravity-cli/settings.json",
+    ]
+    set = { SSH_CONNECTION = "127.0.0.1 1 127.0.0.1 22" }
+
+    greybox run -- agy --no-server --dangerously-skip-permissions \
+      --print-timeout 30m --print "$(cat task.md)" </dev/null
 
 If the agent consists of more than one file below your home directory, name its
 directory in `run.tools`.

@@ -25,7 +25,7 @@ you do that step for the first time.
    report. Done when someone with only the files and this text could finish it.
 4. **Run.** Read `greybox guide run`. Start the agent without permission
    questions and with a time limit:
-   `greybox run -- <agent command> < task.md`. Its report comes back with the
+   `greybox run -- <agent command> "$(cat task.md)"`. Its report comes back with the
    real names.
 5. **Review.** Read `greybox guide verify`. Run `greybox verify`, read every
    changed line, and run the project's checks in the real checkout. Done when
