@@ -70,7 +70,9 @@ fn exchanged(text: &str, old: &[String], new: &[String]) -> Option<String> {
     let mut made = String::new();
     let mut rest = text;
     for (old, new) in old.iter().zip(new) {
-        let start = rest.to_ascii_lowercase().find(old.as_str())?;
+        // Positions only match if no letter changes its length.
+        let lower = Some(rest.to_lowercase()).filter(|lower| lower.len() == rest.len());
+        let start = lower.unwrap_or_else(|| rest.to_ascii_lowercase()).find(old.as_str())?;
         let word = rest.get(start..start + old.len())?;
         made.push_str(rest.get(..start)?);
         made.push_str(&cased(new, word));
@@ -231,7 +233,9 @@ mod tests {
     #[test]
     fn proposed_aliases_look_like_the_term_and_are_accepted() {
         let terms = [spec("Acme Cloud", "Norv"), spec("Rocket", "Norv")];
-        for real in ["Acme Cloud", "acme-billing", "ACME", "acmePay", "a1", "Größe"] {
+        for real in
+            ["Acme Cloud", "acme-billing", "ACME", "acmePay", "a1", "Größe", "Österreich", "ÄRZTE"]
+        {
             let found = alias_candidates(&terms, real);
             assert!(found.len() > 5, "{real}: {found:?}");
             for alias in found {

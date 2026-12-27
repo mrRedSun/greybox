@@ -3,6 +3,8 @@
 ## 0.2.1 (2026-12-28)
 
 - The entry that `greybox check` proposes for a spelling settles it also when the alias is short, and together with the other proposals.
+- Aliases for names without one are checked against the repository right away, and names such as "Österreich" get proposals too.
+- Shortened lists mention `--all`.
 
 ## 0.2.0 (2026-12-28)
 

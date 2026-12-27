@@ -127,7 +127,7 @@ fn what_check_proposes_settles_the_problem() {
     // With only the real name, aliases are proposed.
     config("[[terms]]\nreal = \"Quxon\"\n");
     let shown = check(2);
-    let proposal = shown.split("For example: ").nth(1).unwrap_or_else(|| panic!("{shown}"));
+    let proposal = shown.split("Not used here: ").nth(1).unwrap_or_else(|| panic!("{shown}"));
     let alias = proposal.split([',', '\n']).next().unwrap().to_owned();
     let term = format!("[[terms]]\nreal = \"Quxon\"\nalias = \"{alias}\"\n");
     config(&term);
@@ -174,6 +174,9 @@ fn check_can_list_every_place() {
         text(&sample.greybox(arguments).assert().code(1).get_output().stdout.clone())
     };
     let short = check(&["check"]);
-    assert!(short.contains("notes/17.md:1\n    ... and 12 more files\n"), "{short}");
+    assert!(
+        short.contains("notes/17.md:1\n    ... and 12 more files; --all lists them\n"),
+        "{short}"
+    );
     assert!(check(&["check", "--all"]).contains("notes/29.md:1\n"));
 }

@@ -29,7 +29,7 @@ fn a_clean_run_lists_changes_by_repository() {
         "Uncommitted changes\n    +  a.txt\n",
         "Uncommitted changes in clones\n    +  clones/n\n",
         "Uncommitted changes in modules/lib\n    M  modules/lib/src/quxon_lib.c\n",
-        "✓ All names came back\n",
+        "✓ No alias is left in the text files\n",
         "✓ No real name got into the sandbox\n",
         "✓ The mapping held\n",
     ] {

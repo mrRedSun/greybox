@@ -279,7 +279,7 @@ fn finding_blocks(
     ]);
     blocks.retain(Block::has_lines);
     if mapping.is_empty() {
-        blocks.push(Block::new(Tone::Good, "All names came back"));
+        blocks.push(Block::new(Tone::Good, "No alias is left in the text files"));
     }
     if told.is_empty() {
         blocks.push(Block::new(Tone::Good, "No real name got into the sandbox"));
