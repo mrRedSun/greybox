@@ -1,0 +1,456 @@
+//! The isolated environment, as arguments for bubblewrap.
+
+use std::ffi::{OsStr, OsString};
+use std::io::{Seek, SeekFrom, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, bail};
+use greybox_core::Lexicon;
+
+use crate::desktop::Desktop;
+use crate::out::tell;
+use crate::project::Project;
+use crate::state::State;
+
+/// The home directory inside.
+pub const HOME: &str = "/home/dev";
+const USER: &str = "dev";
+const HOST_NAME: &str = "workstation";
+
+/// Toolchains that are shared read-only when they exist in the home directory.
+const TOOLCHAINS: [&str; 7] = [
+    ".cargo/bin",
+    ".rustup",
+    ".nvm",
+    ".bun/bin",
+    ".deno/bin",
+    ".volta",
+    ".local/share/mise",
+];
+
+/// Variables that are passed on as they are.
+const VARIABLES: [&str; 6] = ["TERM", "COLORTERM", "LANG", "LC_ALL", "TZ", "NO_COLOR"];
+
+const NAMESPACE_HELP: &str = "bubblewrap may not create namespaces on this system.
+On Ubuntu 24.04 and later, allow it once with an AppArmor profile:
+
+  printf '%s\\n' 'abi <abi/4.0>,' 'include <tunables/global>' \\
+    'profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }' |
+    sudo tee /etc/apparmor.d/bwrap && sudo apparmor_parser -r /etc/apparmor.d/bwrap
+
+Elsewhere, see `greybox guide troubleshooting`.";
+
+/// A program ready to start inside the sandbox.
+#[derive(Debug)]
+pub struct Walls {
+    /// The bubblewrap command.
+    pub command: Command,
+    /// Keeps the desktop connection alive while the program runs.
+    _desktop: Desktop,
+    /// Has to stay open until bubblewrap has read it.
+    _arguments: std::fs::File,
+}
+
+#[derive(Debug, Default)]
+struct Arguments(Vec<OsString>);
+
+impl Arguments {
+    fn add<const N: usize>(&mut self, parts: [&OsStr; N]) {
+        self.0.extend(parts.map(OsStr::to_owned));
+    }
+
+    fn read_only(&mut self, outside: &Path, inside: &Path) {
+        self.add(["--ro-bind".as_ref(), outside.as_ref(), inside.as_ref()]);
+    }
+
+    fn writable(&mut self, outside: &Path, inside: &Path) {
+        self.add(["--bind".as_ref(), outside.as_ref(), inside.as_ref()]);
+    }
+
+    fn empty(&mut self, inside: &Path) {
+        self.add(["--tmpfs".as_ref(), inside.as_ref()]);
+    }
+
+    /// Covers a path whose name or content has a real term.
+    fn cover(&mut self, path: &Path) {
+        if path.is_dir() {
+            self.empty(path);
+        } else {
+            self.read_only(Path::new("/dev/null"), path);
+        }
+    }
+}
+
+/// Fails with advice when bubblewrap cannot work here.
+fn try_bubblewrap() -> Result<()> {
+    let output = Command::new("bwrap")
+        .args([
+            "--unshare-user",
+            "--unshare-pid",
+            "--ro-bind",
+            "/",
+            "/",
+            "--proc",
+            "/proc",
+            "true",
+        ])
+        .stdin(Stdio::null())
+        .output();
+    match output {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => {
+            bail!(
+                "{}\n{NAMESPACE_HELP}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            bail!("bubblewrap is not installed; install the package `bubblewrap`")
+        }
+        Err(error) => Err(error).context("cannot start bwrap"),
+    }
+}
+
+/// Finds paths below `directory` whose name, or content if `contents` is set,
+/// has a real term. Nothing below a found directory is reported again.
+fn telling(directory: &Path, depth: usize, contents: bool, lexicon: &Lexicon) -> Vec<PathBuf> {
+    const LARGEST: u64 = 1 << 20;
+    // What cannot be read here cannot be read in the sandbox either.
+    let Ok(listing) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    listing
+        .flatten()
+        .flat_map(|entry| {
+            let path = entry.path();
+            let kind = entry.file_type().ok();
+            let named = lexicon.find_real(entry.file_name().as_bytes()).is_some();
+            let holds = || {
+                contents
+                    && path
+                        .metadata()
+                        .is_ok_and(|found| found.is_file() && found.len() <= LARGEST)
+                    && std::fs::read(&path).is_ok_and(|bytes| lexicon.find_real(&bytes).is_some())
+            };
+            if named || holds() {
+                // A link cannot be covered itself; its target is found on its own.
+                return if path.exists() && !path.is_symlink() {
+                    vec![path]
+                } else {
+                    Vec::new()
+                };
+            }
+            if depth > 0 && kind.is_some_and(|kind| kind.is_dir()) {
+                return telling(&path, depth - 1, contents, lexicon);
+            }
+            Vec::new()
+        })
+        .collect()
+}
+
+fn system(arguments: &mut Arguments, lexicon: &Lexicon) -> Result<()> {
+    for path in ["/usr", "/etc", "/opt", "/sys", "/snap"].map(Path::new) {
+        if path.is_dir() {
+            arguments.read_only(path, path);
+        }
+    }
+    for path in ["/bin", "/sbin", "/lib", "/lib32", "/lib64"].map(Path::new) {
+        if path.is_symlink() {
+            let target = std::fs::read_link(path)?;
+            arguments.add(["--symlink".as_ref(), target.as_ref(), path.as_ref()]);
+        } else if path.is_dir() {
+            arguments.read_only(path, path);
+        }
+    }
+    arguments.add(["--proc", "/proc", "--dev-bind", "/dev", "/dev"].map(OsStr::new));
+    for path in ["/tmp", "/run", "/var/tmp"] {
+        arguments.empty(Path::new(path));
+    }
+    for path in ["/var/lib/dpkg", "/var/cache/fontconfig"].map(Path::new) {
+        if path.is_dir() {
+            arguments.read_only(path, path);
+        }
+    }
+    let covered = telling(Path::new("/etc"), 12, true, lexicon)
+        .into_iter()
+        .chain(telling(Path::new("/opt"), 2, false, lexicon))
+        .chain(telling(Path::new("/usr/local"), 4, false, lexicon));
+    for path in covered {
+        arguments.cover(&path);
+    }
+    // Often a link into /run, which is empty inside.
+    if let Ok(resolver) = Path::new("/etc/resolv.conf").canonicalize()
+        && !resolver.starts_with("/etc")
+    {
+        arguments.read_only(&resolver, &resolver);
+    }
+    Ok(())
+}
+
+/// Accounts and host names that say nothing about the user.
+fn identity(
+    arguments: &mut Arguments,
+    scratch: &Path,
+    lexicon: &Lexicon,
+    ids: (u32, u32),
+) -> Result<()> {
+    const FIRST_PERSON: u32 = 1000;
+    const NOBODY: u32 = 65534;
+    let (user, group) = ids;
+    let accounts = |file: &str, own: String| -> Result<String> {
+        let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {file}"))?;
+        let services = text.lines().filter(|line| {
+            let id = line.split(':').nth(2).and_then(|id| id.parse::<u32>().ok());
+            id.is_some_and(|id| (id < FIRST_PERSON || id == NOBODY) && id != user && id != group)
+        });
+        // The members of a group are people.
+        let services = services.map(|line| match file {
+            "/etc/group" => {
+                line.rsplit_once(':')
+                    .map_or(line, |(kept, _)| kept)
+                    .to_owned()
+                    + ":"
+            }
+            _ => line.to_owned(),
+        });
+        Ok(services.chain([own]).map(|line| line + "\n").collect())
+    };
+    let own_name = rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .into_owned();
+    let hosts: String = std::fs::read_to_string("/etc/hosts")
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| {
+            lexicon.find_real(line.as_bytes()).is_none()
+                && !line.split_whitespace().skip(1).any(|name| {
+                    name == own_name || name.split('.').next() == Some(own_name.as_str())
+                })
+        })
+        .map(|line| format!("{line}\n"))
+        .chain([format!("127.0.1.1 {HOST_NAME}\n")])
+        .collect();
+    let files = [
+        (
+            "passwd",
+            accounts(
+                "/etc/passwd",
+                format!("{USER}:x:{user}:{group}::{HOME}:/bin/bash"),
+            )?,
+        ),
+        (
+            "group",
+            accounts("/etc/group", format!("{USER}:x:{group}:"))?,
+        ),
+        ("hosts", hosts),
+        ("hostname", format!("{HOST_NAME}\n")),
+        ("gitconfig", String::new()),
+    ];
+    for (name, text) in files {
+        let inside = Path::new("/etc").join(name);
+        if inside.exists() {
+            let copy = scratch.join(name);
+            std::fs::write(&copy, text)?;
+            arguments.read_only(&copy, &inside);
+        }
+    }
+    Ok(())
+}
+
+/// Shares toolchains and the agent's own program. Returns the search path.
+fn tools(
+    arguments: &mut Arguments,
+    project: &Project,
+    home: &Path,
+    program: &Path,
+) -> Vec<PathBuf> {
+    let configured = project
+        .config
+        .run
+        .tools
+        .iter()
+        .filter_map(|path| path.strip_prefix("~/"));
+    let mut shared: Vec<&Path> = Vec::new();
+    for tool in configured
+        .chain(TOOLCHAINS)
+        .map(|path| Path::new(path.trim_end_matches('/')))
+    {
+        let outside = home.join(tool);
+        if outside.exists() && !shared.iter().any(|known| tool.starts_with(known)) {
+            arguments.read_only(&outside, &Path::new(HOME).join(tool));
+            for path in telling(&outside, 6, false, &project.lexicon) {
+                if let Ok(inside) = path.strip_prefix(home) {
+                    arguments.cover(&Path::new(HOME).join(inside));
+                }
+            }
+            shared.push(tool);
+        }
+    }
+    if let Ok(inside) = program.strip_prefix(home)
+        && !shared.iter().any(|tool| inside.starts_with(tool))
+        && let Ok(file) = program.canonicalize()
+    {
+        arguments.read_only(&file, &Path::new(HOME).join(inside));
+    }
+    let known = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&known)
+        .filter_map(|directory| match directory.strip_prefix(home) {
+            Ok(inside) => {
+                let used = shared.iter().any(|tool| inside.starts_with(tool))
+                    || program.parent() == Some(&directory);
+                used.then(|| Path::new(HOME).join(inside))
+            }
+            Err(_) => ["/usr", "/bin", "/sbin", "/opt", "/snap"]
+                .iter()
+                .any(|system| directory.starts_with(system))
+                .then_some(directory),
+        })
+        .chain([Path::new(HOME).join(".local/bin")])
+        .collect()
+}
+
+/// Finds a program the way a shell does.
+pub fn find_program(name: &str) -> Result<PathBuf> {
+    let known = std::env::var_os("PATH").unwrap_or_default();
+    let found = if name.contains('/') {
+        std::path::absolute(name).ok().filter(|path| path.is_file())
+    } else {
+        std::env::split_paths(&known)
+            .map(|path| path.join(name))
+            .find(|path| path.is_file())
+    };
+    found.with_context(|| format!("the program {name:?} is not installed"))
+}
+
+/// Bubblewrap shows its own command line inside, so the arguments travel
+/// through a file that only it can read.
+fn pass_arguments(arguments: &Arguments, scratch: &Path) -> Result<std::fs::File> {
+    let path = scratch.join("arguments");
+    let mut file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&path)?;
+    for argument in &arguments.0 {
+        file.write_all(argument.as_bytes())?;
+        file.write_all(&[0])?;
+    }
+    file.seek(SeekFrom::Start(0))?;
+    std::fs::remove_file(path)?;
+    rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty())?;
+    Ok(file)
+}
+
+/// Builds the sandbox around `program`. `view` is the mounted view, `shown`
+/// its path inside.
+///
+/// # Errors
+/// When bubblewrap cannot be used or a file cannot be prepared.
+pub fn build(
+    project: &Project,
+    state: &State,
+    shown: &Path,
+    program: &Path,
+    program_arguments: &[String],
+) -> Result<Walls> {
+    try_bubblewrap()?;
+    let lexicon = &project.lexicon;
+    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
+    let scratch = state.scratch()?;
+    let own = |id: u32| if id == 0 { 1000 } else { id };
+    let ids = (
+        own(rustix::process::getuid().as_raw()),
+        own(rustix::process::getgid().as_raw()),
+    );
+    let runtime = PathBuf::from(format!("/run/user/{}", ids.0));
+
+    let mut arguments = Arguments::default();
+    arguments.add(["--unshare-user", "--unshare-pid", "--unshare-uts"].map(OsStr::new));
+    arguments.add(["--unshare-cgroup-try", "--die-with-parent"].map(OsStr::new));
+    arguments.add(["--hostname", HOST_NAME].map(OsStr::new));
+    for (option, id) in [("--uid", ids.0), ("--gid", ids.1)] {
+        arguments.add([option.as_ref(), id.to_string().as_ref()]);
+    }
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        arguments.add(["--new-session".as_ref()]);
+    }
+    system(&mut arguments, lexicon)?;
+    identity(&mut arguments, &scratch, lexicon, ids)?;
+    arguments.writable(&state.home(), Path::new(HOME));
+    let search = tools(&mut arguments, project, &home, program);
+    arguments.add(["--perms", "0700", "--dir"].map(OsStr::new));
+    arguments.add([runtime.as_ref()]);
+
+    let desktop = Desktop::find(&scratch, &runtime)?;
+    for (outside, inside) in &desktop.binds {
+        arguments.writable(outside, inside);
+    }
+    for path in project.config.run.expose.iter().map(Path::new) {
+        if !path.is_absolute() || lexicon.find_real(path.as_os_str().as_bytes()).is_some() {
+            bail!(
+                "run.expose: {} must be absolute and free of real terms",
+                path.display()
+            );
+        }
+        arguments.writable(path, path);
+    }
+    arguments.writable(&state.view(), shown);
+    arguments.add(["--chdir".as_ref(), shown.as_ref()]);
+
+    let inside_program = program.strip_prefix(&home).map_or_else(
+        |_| program.to_owned(),
+        |inside| Path::new(HOME).join(inside),
+    );
+    for path in [state.directory(), &home] {
+        if lexicon.find_real(path.as_os_str().as_bytes()).is_some() {
+            tell(format_args!(
+                "{} contains a real term, and the kernel's list of mounts shows it inside; \
+                 see `greybox guide limits`",
+                path.display()
+            ));
+        }
+    }
+
+    let file = pass_arguments(&arguments, &scratch)?;
+    let descriptor = std::os::fd::AsRawFd::as_raw_fd(&file).to_string();
+    let mut command = Command::new("bwrap");
+    command
+        .args(["--args", &descriptor, "--"])
+        .arg(inside_program)
+        .args(program_arguments);
+    command.env_clear();
+    command.envs(
+        VARIABLES
+            .iter()
+            .filter_map(|name| Some((*name, std::env::var_os(name)?))),
+    );
+    command.envs(desktop.variables.iter().map(|(name, value)| (*name, value)));
+    command.env("PATH", std::env::join_paths(search)?);
+    command.envs([
+        ("HOME", HOME),
+        ("USER", USER),
+        ("LOGNAME", USER),
+        ("SHELL", "/bin/bash"),
+    ]);
+    command.env("XDG_RUNTIME_DIR", &runtime);
+    for name in &project.config.run.env {
+        match std::env::var(name) {
+            Ok(value) => {
+                command.env(name, lexicon.disguise(&value));
+            }
+            Err(_) => tell(format_args!("run.env: {name} is not set")),
+        }
+    }
+    for (name, value) in &project.config.run.set {
+        command.env(name, lexicon.disguise(value));
+    }
+    Ok(Walls {
+        command,
+        desktop,
+        _arguments: file,
+    })
+}

@@ -1,0 +1,204 @@
+//! Everything that happens before a view is mounted.
+
+use std::fs::File;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use fuser::BackgroundSession;
+
+use crate::check;
+use crate::content::{Inspection, inspect};
+use crate::names::{self, Location};
+use crate::out::{say, tell};
+use crate::project::Project;
+use crate::state::{Journal, Lock, State};
+use crate::tree::Place;
+use crate::view::{self, View};
+
+/// A checked project and its sandbox, locked for this process.
+#[derive(Debug)]
+pub struct Prepared {
+    /// The project.
+    pub project: Project,
+    /// Its sandbox.
+    pub state: State,
+    lock: Lock,
+}
+
+/// A mounted view. It is unmounted when this is dropped.
+#[derive(Debug)]
+pub struct Mounted {
+    session: Option<BackgroundSession>,
+    _lock: Lock,
+}
+
+impl Mounted {
+    /// Saves open files and unmounts.
+    ///
+    /// # Errors
+    /// When the view cannot be unmounted.
+    pub fn end(mut self) -> Result<()> {
+        self.session
+            .take()
+            .map_or(Ok(()), BackgroundSession::umount_and_join)
+            .context("cannot unmount the view")
+    }
+}
+
+impl Prepared {
+    /// Loads and checks the project, takes the sandbox `name`, and copies in
+    /// the ignored files it asks for.
+    ///
+    /// # Errors
+    /// When the check has findings or the sandbox is in use.
+    pub fn new(start: &Path, name: &str) -> Result<Self> {
+        let project = Project::load(start)?;
+        let report = check::check(&project)?;
+        if !report.findings.is_empty() {
+            check::print(&project, &report);
+            bail!("the mapping is not safe to use yet; see the problems above");
+        }
+        let state = State::locate(project.tree.root(), name)?;
+        let lock = state.acquire()?;
+        let prepared = Self {
+            project,
+            state,
+            lock,
+        };
+        prepared.seed()?;
+        Ok(prepared)
+    }
+
+    fn seed(&self) -> Result<()> {
+        for path in &self.project.config.files.seed {
+            let real = Path::new(path.trim_end_matches('/'));
+            let source = self.project.tree.root().join(real);
+            let Ok(metadata) = source.symlink_metadata() else {
+                tell(format_args!("files.seed: {path} does not exist, skipped"));
+                continue;
+            };
+            if self.project.tree.place(real, metadata.is_dir()) == Place::Shared {
+                bail!("files.seed: {path} is not ignored by Git, so it is visible anyway");
+            }
+            let shown: Option<PathBuf> = real
+                .iter()
+                .map(|name| names::shown_name(&self.project.lexicon, name))
+                .collect();
+            let Some(shown) = shown else {
+                bail!("files.seed: {path} has a name that cannot be translated");
+            };
+            let target = self.state.private().join(shown);
+            if target.symlink_metadata().is_ok() {
+                continue;
+            }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            self.copy(&source, &target)
+                .with_context(|| format!("files.seed: cannot copy {path}"))?;
+        }
+        Ok(())
+    }
+
+    fn copy(&self, source: &Path, target: &Path) -> Result<()> {
+        let lexicon = &self.project.lexicon;
+        let skipped = || tell(format_args!("files.seed: {} left out", source.display()));
+        let metadata = source.symlink_metadata()?;
+        if metadata.is_dir() {
+            std::fs::create_dir(target)?;
+            for entry in std::fs::read_dir(source)? {
+                let entry = entry?;
+                match names::shown_name(lexicon, &entry.file_name()) {
+                    Some(name) if name != ".git" => self.copy(&entry.path(), &target.join(name))?,
+                    Some(_) => {}
+                    None => skipped(),
+                }
+            }
+        } else if metadata.is_symlink() {
+            let location = Location {
+                real: self.project.tree.root().to_owned(),
+                shown: self.shown_root(),
+            };
+            match location.shown_target(lexicon, &source.read_link()?) {
+                Some(link) => symlink(link, target)?,
+                None => skipped(),
+            }
+        } else if metadata.is_file() {
+            let limit = self.project.config.files.max_text_bytes;
+            match inspect(&mut File::open(source)?, lexicon, limit)? {
+                Inspection::Text(real) => {
+                    let shown = lexicon.disguise(&real);
+                    if lexicon.find_real(shown.as_bytes()).is_some() {
+                        skipped();
+                        return Ok(());
+                    }
+                    std::fs::write(target, shown)?;
+                    std::fs::set_permissions(target, metadata.permissions())?;
+                }
+                Inspection::Plain => {
+                    std::fs::copy(source, target)?;
+                }
+                Inspection::Telling => skipped(),
+            }
+        }
+        Ok(())
+    }
+
+    /// Where `greybox run` shows the repository inside the sandbox.
+    pub fn shown_root(&self) -> PathBuf {
+        let name = self
+            .project
+            .tree
+            .root()
+            .file_name()
+            .and_then(|name| names::shown_name(&self.project.lexicon, name));
+        Path::new("/work").join(name.as_deref().unwrap_or("project"))
+    }
+
+    /// Mounts the view at `target`, to be used at the path `shown`.
+    ///
+    /// # Errors
+    /// When FUSE is not available.
+    pub fn mount(self, target: &Path, shown: PathBuf) -> Result<Mounted> {
+        let journal = Journal::start(&self.state.journal())?;
+        let location = Location {
+            real: self.project.tree.root().to_owned(),
+            shown,
+        };
+        let view = View::new(self.project, location, self.state.private(), journal);
+        Ok(Mounted {
+            session: Some(view::mount(view, target)?),
+            _lock: self.lock,
+        })
+    }
+}
+
+/// Mounts the view for other programs, until the process is interrupted.
+///
+/// # Errors
+/// When the sandbox cannot be prepared or mounted.
+pub fn mount_until_stopped(start: &Path, name: &str, target: Option<&Path>) -> Result<()> {
+    let mut signals = signal_hook::iterator::Signals::new([
+        signal_hook::consts::SIGINT,
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGHUP,
+    ])?;
+    let prepared = Prepared::new(start, name)?;
+    let target = match target {
+        Some(target) => target
+            .canonicalize()
+            .with_context(|| format!("the mount point {} must exist", target.display()))?,
+        None => prepared.state.view(),
+    };
+    if target.starts_with(prepared.project.tree.root()) {
+        bail!("the mount point must lie outside the repository");
+    }
+    let mounted = prepared.mount(&target, target.clone())?;
+    say(format_args!("Mounted at {}", target.display()));
+    say(format_args!(
+        "This is a translated folder, without isolation. Stop with Ctrl-C."
+    ));
+    signals.forever().next();
+    mounted.end()
+}

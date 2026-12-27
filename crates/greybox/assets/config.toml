@@ -1,0 +1,43 @@
+# greybox: what a sandboxed agent sees of this repository.
+# Manual: `greybox guide config`. Prove changes with `greybox check`.
+
+# One entry for each name to replace. Letter case and separators follow:
+# "Acme Cloud" also covers acme-cloud, acme_cloud, acmeCloud, ACME_CLOUD.
+# Choose an alias with as many words as the real name, not used anywhere here.
+#
+# [[terms]]
+# real = "Acme Cloud"
+# alias = "North Peak"
+{suggestions}
+[files]
+# Larger text files are treated like binary files.
+max_text_bytes = 2097152
+# Paths to leave out, in .gitignore syntax. A leading ! shows a path again.
+hide = []
+# Ignored files the project needs, copied in once with names replaced,
+# for example "web/.env.local" or "node_modules/@acme".
+seed = []
+
+# Show another file in place of one that cannot be translated, such as a logo.
+# [[files.replace]]
+# path = "web/logo.png"
+# with = ".greybox/assets/logo.png"
+
+[skills]
+# Skill directories to leave out, by name.
+hide = []
+
+[repos]
+# Submodules and clones are found by themselves, except clones that lie
+# deeper inside an ignored directory. List those here.
+include = []
+
+[run]
+# Login files of the agent, copied into its home directory.
+home = []
+# Toolchains and programs in your home directory, shown read-only.
+tools = []
+# Further absolute paths to share, writable.
+expose = []
+# Environment variables to pass on, by name.
+env = []
