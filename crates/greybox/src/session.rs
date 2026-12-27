@@ -45,10 +45,9 @@ impl Mounted {
         self.view.save_all();
         let ended = self.session.take().map_or(Ok(()), BackgroundSession::umount_and_join);
         ended
-            .map_err(|error| {
+            .inspect_err(|_| {
                 // A program still uses the view. The mount goes with this process.
                 self.view.save_all();
-                error
             })
             .context("a program still uses the view; what it had written was saved")
     }
