@@ -41,3 +41,6 @@ tools = []
 expose = []
 # Environment variables to pass on, by name.
 env = []
+# Give ignored directories, such as node_modules, the full speed of the disk.
+# The directory itself can then be emptied, but not deleted, in the sandbox.
+direct_ignored = true

@@ -1,0 +1,35 @@
+# Reviewing the work
+
+    greybox verify
+
+It exits with 0 when the mapping held, and with 1 when something needs a look:
+
+- **Uncommitted changes** for each repository, submodules and clones included.
+  This list alone is not a problem.
+- **Names that did not translate back**: an alias is left in a real file. The
+  agent may have split or abbreviated it. Put the real name there.
+- **Changed binary or large files that contain an alias**: these are never
+  translated. Generate the file again in the checkout.
+- **Noted during the last run**: for example, the agent wrote a real term.
+- **A real term occurs in the sandbox**: read the file. Either the agent
+  guessed the name, or something told it. Find out what, and extend the
+  configuration before the next run.
+- **Made at a hidden path**: such files did not reach the checkout. Copy what
+  you need by hand.
+
+`verify` cannot find an alias that the agent changed: "Mysons", "MYSN", an
+acronym or a pun. Therefore continue:
+
+1. Read the whole difference in every changed repository. Look for leftovers of
+   an alias, and for text or comments that only make sense under the alias.
+2. Install dependencies if the agent changed them. The checkout does not have
+   what the sandbox installed. Check that new dependencies really exist.
+3. Run the project's full checks in the checkout. Results from the sandbox were
+   obtained with other names, so snapshots, hashes and sort orders can differ.
+4. Compare the result with the task, point by point. Trust the difference over
+   the agent's report.
+5. Correct small things yourself. For more, run the agent again in the same
+   sandbox with a complete new task.
+
+The review is finished when `verify` has nothing to settle or each point has an
+explanation, the checks pass, and you have read every changed line.

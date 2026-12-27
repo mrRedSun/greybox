@@ -1,5 +1,6 @@
 //! Everything that happens before a view is mounted.
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -143,6 +144,50 @@ impl Prepared {
             }
         }
         Ok(())
+    }
+
+    /// Ignored directories, by the names the sandbox uses: those of the
+    /// checkout, made empty here, and those of earlier runs.
+    ///
+    /// # Errors
+    /// When a directory cannot be read or created.
+    pub fn ignored_directories(&self) -> Result<Vec<PathBuf>> {
+        let mut found = BTreeSet::new();
+        let private = self.state.private();
+        let mut open = vec![PathBuf::new()];
+        while let Some(shown) = open.pop() {
+            let Some(real) = names::real_path(&self.project.lexicon, &shown) else {
+                continue;
+            };
+            let mut children = BTreeSet::new();
+            for directory in [self.project.tree.root().join(&real), private.join(&shown)] {
+                let own = directory.starts_with(&private);
+                for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+                    if !entry.file_type()?.is_dir() {
+                        continue;
+                    }
+                    let name = if own {
+                        entry.file_name().into_string().ok()
+                    } else {
+                        names::shown_name(&self.project.lexicon, &entry.file_name())
+                    };
+                    children.extend(name.map(|name| shown.join(name)));
+                }
+            }
+            for child in children {
+                let place = names::real_path(&self.project.lexicon, &child)
+                    .map(|real| self.project.tree.place(&real, true));
+                match place {
+                    Some(Place::Shared) => open.push(child),
+                    Some(Place::Ignored) => {
+                        std::fs::create_dir_all(private.join(&child))?;
+                        found.insert(child);
+                    }
+                    Some(Place::Hidden) | None => {}
+                }
+            }
+        }
+        Ok(found.into_iter().collect())
     }
 
     /// Where `greybox run` shows the repository inside the sandbox.

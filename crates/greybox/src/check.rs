@@ -49,14 +49,12 @@ impl fmt::Display for Finding {
             Problem::NameNotText => return write!(f, ": the file name is not valid UTF-8"),
         };
         match kind {
-            ConflictKind::AliasPresent(alias) => write!(
-                f,
-                ": {place}already contains the alias {alias:?}; choose another alias"
-            ),
-            ConflictKind::Uncovered(found) => write!(
-                f,
-                ": {place}the spelling {found:?} is not covered; add it as its own term"
-            ),
+            ConflictKind::AliasPresent(alias) => {
+                write!(f, ": {place}already contains the alias {alias:?}")
+            }
+            ConflictKind::Uncovered(found) => {
+                write!(f, ": {place}the spelling {found:?} is not covered")
+            }
             ConflictKind::Irreversible => {
                 write!(
                     f,
@@ -259,7 +257,7 @@ pub fn print(project: &Project, report: &Report) {
         return;
     }
     say(format_args!(
-        "\n{} problems to settle in {}:",
+        "\n{} problems. Choose another alias, add a spelling as its own term, or hide the file in {}:",
         report.findings.len(),
         crate::project::CONFIG_FILE
     ));

@@ -101,7 +101,7 @@ pub struct Repos {
 }
 
 /// Settings for `greybox run`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Run {
     /// Agent login files, copied into the sandbox home and back when renewed.
@@ -114,6 +114,21 @@ pub struct Run {
     pub env: Vec<String>,
     /// Environment variables to set.
     pub set: BTreeMap<String, String>,
+    /// Whether ignored directories bypass the translated view.
+    pub direct_ignored: bool,
+}
+
+impl Default for Run {
+    fn default() -> Self {
+        Self {
+            home: Vec::new(),
+            tools: Vec::new(),
+            expose: Vec::new(),
+            env: Vec::new(),
+            set: BTreeMap::new(),
+            direct_ignored: true,
+        }
+    }
 }
 
 fn climbs(path: &str) -> bool {

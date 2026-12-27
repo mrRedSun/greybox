@@ -158,12 +158,17 @@ pub fn run(start: &Path, name: &str, command: &[String]) -> Result<u8> {
     let arguments = translated_arguments(arguments, &location, &lexicon)?;
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
     let logins = Logins::lend(&prepared.project, &home, &prepared.state.home())?;
+    let direct = if prepared.project.config.run.direct_ignored {
+        prepared.ignored_directories()?
+    } else {
+        Vec::new()
+    };
     let mut walls = walls::build(
         &prepared.project,
         &prepared.state,
         &shown,
-        &program,
-        &arguments,
+        &direct,
+        (&program, &arguments),
     )?;
     let view = prepared.state.view();
     let mounted = prepared.mount(&view, shown)?;

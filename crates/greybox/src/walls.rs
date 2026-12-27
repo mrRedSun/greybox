@@ -346,7 +346,7 @@ fn pass_arguments(arguments: &Arguments, scratch: &Path) -> Result<std::fs::File
 }
 
 /// Builds the sandbox around `program`. `view` is the mounted view, `shown`
-/// its path inside.
+/// its path inside, and `direct` lists directories that bypass it.
 ///
 /// # Errors
 /// When bubblewrap cannot be used or a file cannot be prepared.
@@ -354,9 +354,10 @@ pub fn build(
     project: &Project,
     state: &State,
     shown: &Path,
-    program: &Path,
-    program_arguments: &[String],
+    direct: &[PathBuf],
+    program: (&Path, &[String]),
 ) -> Result<Walls> {
+    let (program, program_arguments) = program;
     try_bubblewrap()?;
     let lexicon = &project.lexicon;
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
@@ -399,6 +400,9 @@ pub fn build(
         arguments.writable(path, path);
     }
     arguments.writable(&state.view(), shown);
+    for directory in direct {
+        arguments.writable(&state.private().join(directory), &shown.join(directory));
+    }
     arguments.add(["--chdir".as_ref(), shown.as_ref()]);
 
     let inside_program = program.strip_prefix(&home).map_or_else(
@@ -450,7 +454,7 @@ pub fn build(
     }
     Ok(Walls {
         command,
-        desktop,
+        _desktop: desktop,
         _arguments: file,
     })
 }

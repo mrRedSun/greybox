@@ -226,6 +226,12 @@ impl Lexicon {
             .collect()
     }
 
+    /// Whether bytes contain an alias.
+    #[must_use]
+    pub fn contains_alias(&self, bytes: &[u8]) -> bool {
+        self.from_alias.is_match(bytes)
+    }
+
     /// Lists what prevents `text` from being shown and written back unchanged.
     /// An empty list means that `restore(disguise(text)) == text` and that the
     /// disguised text contains no real term in any letter case.
