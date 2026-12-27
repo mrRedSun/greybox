@@ -1,7 +1,7 @@
 //! The round trip of the public translation interface.
 #![allow(clippy::unwrap_used, reason = "a failed step fails the test")]
 
-use greybox_core::{ConflictKind, Lexicon, LexiconError, TermSpec};
+use greybox_core::{Conflict, ConflictKind, Lexicon, LexiconError, TermSpec};
 use proptest::prelude::*;
 
 fn spec(real: &str, alias: &str) -> TermSpec {
@@ -35,6 +35,38 @@ fn reports_an_alias_that_is_already_there() {
 fn reports_a_spelling_that_is_not_covered() {
     let conflicts = lexicon().audit("QuXon");
     assert_eq!(conflicts[0].kind, ConflictKind::Uncovered("QuXon".into()));
+}
+
+#[test]
+fn names_the_terms_that_collide() {
+    let lexicon =
+        Lexicon::compile(&[spec("Acme", "Nor"), spec("Rocket", "Norvik"), spec("Cloud", "Vik")])
+            .unwrap();
+    let beside = Lexicon::compile(&[spec("Acme", "Nor"), spec("Rocket", "Norvik")]).unwrap();
+    let collision = |line, text: &str, shown: &str, alias: &str, real: &str| Conflict {
+        line,
+        kind: ConflictKind::Collision {
+            text: text.into(),
+            shown: shown.into(),
+            alias: alias.into(),
+            real: real.into(),
+        },
+    };
+    // With the text beside it. Correct places in between do not count.
+    assert_eq!(
+        beside.audit("Acme, Rocket\nan Acmevik é Acme\nacmevik"),
+        [
+            collision(2, "Acmevik", "Norvik", "Norvik", "Rocket"),
+            collision(3, "acmevik", "norvik", "norvik", "rocket"),
+        ]
+    );
+    // Formed by two terms.
+    assert_eq!(
+        lexicon.audit("Cloud Acme\nacmecloud"),
+        [collision(2, "acmecloud", "norvik", "norvik", "rocket")]
+    );
+    // Beside an alias that is already there.
+    assert_eq!(beside.audit("Acmevik\nNorvik").len(), 2);
 }
 
 #[test]
@@ -119,14 +151,22 @@ proptest! {
             prop_oneof![
                 Just("Quxon".to_owned()), Just("quxon".to_owned()), Just("QUXON".to_owned()),
                 Just("acme-cloud".to_owned()), Just("acmeCloud".to_owned()), Just("My".to_owned()),
-                Just("son".to_owned()), Just("North".to_owned()), Just("Peak".to_owned()),
+                Just("son".to_owned()), Just("my".to_owned()), Just("North".to_owned()), Just("Peak".to_owned()),
                 "[ -~\n]{0,6}", "\\PC{0,4}",
             ],
             0..12,
         )
     ) {
         let text = parts.concat();
-        let lexicon = lexicon();
+        // Side by side, "son" and "my" form the alias of "zed".
+        let lexicon = Lexicon::compile(&[
+            spec("Quxon", "Muxon"),
+            spec("Acme Cloud", "North Peak"),
+            spec("Son", "Nor"),
+            spec("My", "Th"),
+            spec("Zed", "North"),
+        ])
+        .unwrap();
         if lexicon.audit(&text).is_empty() {
             let shown = lexicon.disguise(&text);
             prop_assert_eq!(lexicon.restore(&shown), text);

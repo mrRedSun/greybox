@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (2026-12-28)
+
+- When two terms collide in a text, `greybox check` names both, and shows what the text would become.
+
 ## 0.1.1 (2026-12-28)
 
 - `greybox check` reports everything that is wrong at once, also in the configuration, with line numbers.

@@ -1,6 +1,7 @@
 //! Reversible replacement of terms.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use crate::forms;
 use aho_corasick::{AhoCorasick, MatchKind};
@@ -74,8 +75,18 @@ pub enum ConflictKind {
     AliasPresent(String),
     /// A real term in a spelling that no mapping covers.
     Uncovered(String),
-    /// The text changes in the round trip for another reason, such as overlapping terms.
-    Irreversible,
+    /// The replacement of a term forms the alias of another one, alone or with
+    /// the text around it, and would be written back as that term.
+    Collision {
+        /// The place in the real text.
+        text: String,
+        /// The same place as a sandbox would see it.
+        shown: String,
+        /// The alias that is found there.
+        alias: String,
+        /// The term it belongs to.
+        real: String,
+    },
 }
 
 /// A conflict and the line, counted from one, on which it occurs.
@@ -85,6 +96,12 @@ pub struct Conflict {
     pub line: usize,
     /// What is wrong there.
     pub kind: ConflictKind,
+}
+
+/// A real term in a text, and where its alias is in the text that is shown.
+struct Replaced {
+    real: Range<usize>,
+    shown: Range<usize>,
 }
 
 /// A compiled set of terms.
@@ -279,7 +296,7 @@ impl Lexicon {
 
     /// Finds a real term in any letter case, as UTF-8 or UTF-16.
     #[must_use]
-    pub fn find_real(&self, bytes: &[u8]) -> Option<std::ops::Range<usize>> {
+    pub fn find_real(&self, bytes: &[u8]) -> Option<Range<usize>> {
         self.any_real.find(bytes).map(|found| found.range())
     }
 
@@ -354,21 +371,56 @@ impl Lexicon {
                 ),
             })
             .collect();
-        let back = self.restore(&shown);
-        if back != text {
-            let present = self.find_aliases(text);
-            if present.is_empty() {
-                let same = back.bytes().zip(text.bytes()).take_while(|(a, b)| a == b).count();
-                conflicts
-                    .push(Conflict { line: line_at(text, same), kind: ConflictKind::Irreversible });
-            }
+        if self.restore(&shown) != text {
+            conflicts.extend(self.collisions(text, &shown));
             conflicts.extend(
-                present.into_iter().map(|(line, alias)| Conflict {
+                self.find_aliases(text).into_iter().map(|(line, alias)| Conflict {
                     line,
                     kind: ConflictKind::AliasPresent(alias),
                 }),
             );
         }
         conflicts
+    }
+
+    /// Finds where a replacement and what surrounds it form another alias.
+    fn collisions(&self, text: &str, shown: &str) -> Vec<Conflict> {
+        let mut replaced: Vec<Replaced> = Vec::new();
+        let mut end = 0;
+        for found in self.from_real.find_iter(text) {
+            let kept = replaced.last().map_or(0, |last| last.real.end);
+            let start = end + (found.start() - kept);
+            end = start + self.aliases.get(found.pattern().as_usize()).map_or(0, String::len);
+            replaced.push(Replaced { real: found.range(), shown: start..end });
+        }
+        self.from_alias
+            .find_iter(shown)
+            .filter_map(|found| {
+                let from = replaced.partition_point(|part| part.shown.end <= found.start());
+                let touched = replaced.iter().skip(from);
+                let mut touched = touched.take_while(|part| part.shown.start < found.end());
+                let first = touched.next()?;
+                let last = touched.last().unwrap_or(first);
+                if first.shown == found.range() {
+                    return None;
+                }
+                // What lies outside the replacements is the same in both texts.
+                let before = first.shown.start.saturating_sub(found.start());
+                let after = found.end().saturating_sub(last.shown.end);
+                let excerpt = |text: &str, start: usize, end: usize| {
+                    text.get(start - before..end + after).unwrap_or_default().to_owned()
+                };
+                let real = self.reals.get(found.pattern().as_usize()).cloned().unwrap_or_default();
+                Some(Conflict {
+                    line: line_at(text, first.real.start),
+                    kind: ConflictKind::Collision {
+                        text: excerpt(text, first.real.start, last.real.end),
+                        shown: excerpt(shown, first.shown.start, last.shown.end),
+                        alias: shown.get(found.range()).unwrap_or_default().to_owned(),
+                        real,
+                    },
+                })
+            })
+            .collect()
     }
 }

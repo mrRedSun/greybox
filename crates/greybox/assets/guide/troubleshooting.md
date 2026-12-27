@@ -16,8 +16,10 @@ could not be told apart from the translated name. Choose another alias.
 **the spelling is not covered.** Add the spelling as a term of its own, with
 `exact = true` and an alias in the same style.
 
-**does not translate back.** Two terms or aliases overlap in this place. Make
-the longer name a term of its own.
+**would become ..., but ... is the alias of ...** The alias of one term, together
+with the text beside it, spells the alias of another term, and would come back
+as that one. Choose an alias for one of the two that shares no beginning or end
+with the other.
 
 **The agent says it is not logged in.** Name its login file in `run.home` or
 its key in `run.env`. Look into the sandbox with
