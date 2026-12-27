@@ -55,8 +55,12 @@ impl fmt::Display for Problem {
             ConflictKind::Uncovered(found) => {
                 write!(f, "{place}the spelling {found:?} is not covered")
             }
-            ConflictKind::Irreversible => {
-                write!(f, "{place}does not translate back to the original; terms overlap here")
+            ConflictKind::Collision { text, shown, alias, real } => {
+                write!(
+                    f,
+                    "{place}{text:?} would become {shown:?}, but {alias:?} is the alias of \
+                     {real:?}; choose another alias for one of these terms"
+                )
             }
         }
     }
@@ -72,11 +76,10 @@ impl Problem {
 
     /// Whether one change of the configuration settles it in all places.
     fn is_common(&self) -> bool {
-        self.is_alias()
-            || matches!(
-                self,
-                Self::Text(ConflictKind::Uncovered(_)) | Self::Name(ConflictKind::Uncovered(_))
-            )
+        match self {
+            Self::Text(_) | Self::Name(_) => true,
+            Self::SameName(_) | Self::NameNotText | Self::NothingToReplace => false,
+        }
     }
 }
 
@@ -293,7 +296,7 @@ No images or archives to look at.");
         return;
     }
     say(format_args!(
-        "\nProblems in {} places. Choose another alias, add a spelling as its own term with exact = true, \
+        "\nProblems: {}. Choose another alias, add a spelling as its own term with exact = true, \
          or hide the file, in {}:",
         report.findings.len(),
         crate::project::CONFIG_FILE
@@ -369,7 +372,9 @@ mod tests {
             .map(|line| finding(line, ConflictKind::AliasPresent("Norv".into())))
             .collect();
         findings.push(finding(201, ConflictKind::Uncovered("aCme".into())));
-        findings.extend((1..=20).map(|line| finding(line, ConflictKind::Irreversible)));
+        findings.extend(
+            (1..=20).map(|line| finding(line, ConflictKind::Uncovered(format!("ACMe{line}")))),
+        );
         let shown = lines(&findings);
         assert_eq!(shown.len(), 5 + 1 + 20 + 1);
         assert!(shown.contains(&"a:201: the spelling \"aCme\" is not covered".to_owned()));
