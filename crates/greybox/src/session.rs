@@ -127,8 +127,8 @@ impl Prepared {
             let limit = self.project.config.files.max_text_bytes;
             match inspect(&mut File::open(source)?, lexicon, limit)? {
                 Inspection::Text(real) => {
-                    let shown = lexicon.disguise(&real);
-                    if lexicon.find_real(shown.as_bytes()).is_some() {
+                    let shown = lexicon.disguise_bytes(&real);
+                    if lexicon.find_real(&shown).is_some() {
                         skipped();
                         return Ok(());
                     }
@@ -206,7 +206,7 @@ impl Prepared {
     pub fn mount(self, target: &Path, shown: PathBuf) -> Result<Mounted> {
         let journal = Journal::start(&self.state.journal())?;
         let location = Location { real: self.project.tree.root().to_owned(), shown };
-        let view = Arc::new(View::new(self.project, location, self.state.private(), journal));
+        let view = Arc::new(View::new(self.project, location, &self.state, journal));
         let session = view::mount(&view, target)?;
         Ok(Mounted { session: Some(session), view, _lock: self.lock })
     }

@@ -120,6 +120,11 @@ fn a_login_survives_links_and_interruptions() {
     write(&state, "lent/.agent/login", "{\"t\": 2}\n");
     run("grep 3 ~/.agent/login");
     assert_eq!(login(), "{\"t\": 3}");
+
+    write(&state, "home/.agent/login", "{\"t\": 4}");
+    write(&state, "lent/.agent/login", "{\"t\": 3}");
+    sample.greybox(&["clean"]).env("HOME", &home).assert().success();
+    assert_eq!(login(), "{\"t\": 4}");
 }
 
 #[test]

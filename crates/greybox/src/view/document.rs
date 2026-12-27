@@ -15,8 +15,17 @@ pub struct Stamp {
 }
 
 impl Stamp {
+    /// Matches no file, so that the content is read again.
+    const UNKNOWN: Self = Self { file: (0, 0), size: 0, modified: (0, 0), changed: (0, 0) };
+
     pub fn is_same_file(&self, other: &Self) -> bool {
         self.file == other.file
+    }
+
+    /// Whether nobody wrote to the file in between. Other changes, such as a
+    /// new name or mode, do not matter.
+    pub fn has_same_content(&self, other: &Self) -> bool {
+        self.is_same_file(other) && self.size == other.size && self.modified == other.modified
     }
 }
 
@@ -45,13 +54,34 @@ pub enum Body {
     Direct,
 }
 
-/// Whether a text may grow without limit.
+/// Where the content in memory comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
-    /// It was text on disk, so it has to be translated back, whatever its size.
+    /// It was shown translated, so it has to be translated back, whatever the
+    /// sandbox adds to it. It cannot grow beyond what fits in memory.
     Text,
-    /// The sandbox made it. Above the limit it is written without translation.
+    /// The sandbox wrote all of it, so it can be anything. Above the limit it
+    /// is written without translation.
     New,
+}
+
+/// How content of the sandbox gets into the checkout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nature {
+    /// Translated back, even if some bytes are not valid text. A save can
+    /// also cut a character in half.
+    Text,
+    /// Written as it is.
+    Binary,
+}
+
+impl Nature {
+    pub fn of(origin: Origin, shown: &[u8]) -> Self {
+        match origin {
+            Origin::New if shown.contains(&0) => Self::Binary,
+            Origin::Text | Origin::New => Self::Text,
+        }
+    }
 }
 
 /// One open file, shared by all of its handles.
@@ -63,6 +93,9 @@ pub struct Document {
     pub origin: Origin,
     /// The version on disk that `body` was read from or written to.
     pub stamp: Stamp,
+    /// A program was told that its changes could not be saved. It decides what
+    /// happens next, so they are not saved without another request.
+    pub refused: bool,
 }
 
 /// Largest content that is held in memory.
@@ -75,6 +108,15 @@ fn position(offset: u64) -> io::Result<usize> {
 impl Document {
     pub fn is_dirty(&self) -> bool {
         matches!(self.body, Body::Memory { dirty_since: Some(_), .. })
+    }
+
+    /// Gives up unsaved changes. The next access reads the file again.
+    pub fn discard(&mut self) {
+        if let Body::Memory { dirty_since, .. } = &mut self.body {
+            *dirty_since = None;
+        }
+        self.stamp = Stamp::UNKNOWN;
+        self.refused = false;
     }
 
     /// How long the oldest unsaved change has been waiting.
@@ -110,6 +152,7 @@ impl Document {
         let start = position(offset)?;
         let end = start.saturating_add(data.len());
         self.make_room(end)?;
+        self.refused = false;
         match &mut self.body {
             Body::Memory { bytes, dirty_since } => {
                 if bytes.len() < end {
@@ -128,8 +171,12 @@ impl Document {
     pub fn resize(&mut self, size: u64) -> io::Result<()> {
         let length = position(size)?;
         self.make_room(length)?;
-        if length == 0 && matches!(self.body, Body::Direct) {
-            self.body = Body::Memory { bytes: Vec::new(), dirty_since: None };
+        self.refused = false;
+        if length == 0 {
+            self.origin = Origin::New;
+            if matches!(self.body, Body::Direct) {
+                self.body = Body::Memory { bytes: Vec::new(), dirty_since: None };
+            }
         }
         match &mut self.body {
             Body::Memory { bytes, dirty_since } => {

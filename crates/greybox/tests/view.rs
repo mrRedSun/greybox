@@ -8,7 +8,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::time::Duration;
 
-use common::{Sample, git, write};
+use common::{Sample, git, text, write};
 
 #[test]
 fn contents_names_and_sizes_are_translated() {
@@ -436,4 +436,123 @@ fn a_file_that_gets_an_alias_of_its_own_can_only_be_read() {
     write(&sample.root(), "README.md", "Myson Street 5, not Dyson\n");
     mount.shell("! echo more >> README.md; ! sed -i s/5/6/ README.md; cat README.md");
     assert_eq!(sample.read("README.md"), "Myson Street 5, not Dyson\n");
+}
+
+#[test]
+fn bytes_that_are_not_text_do_not_stop_the_translation() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    let real = || text(&fs::read(sample.root().join("README.md")).unwrap());
+    for addition in ["latin \\351\\n", "nul \\000\\n"] {
+        mount.shell(&format!("printf '{addition}' >> README.md; grep -aq Myson README.md"));
+        assert!(
+            real().starts_with("# Dyson\n") && !real().contains("yson.com for M"),
+            "{}",
+            real()
+        );
+        assert!(!real().contains("Myson"), "{}", real());
+    }
+    // The file ends inside a character.
+    mount.shell("printf 'Myson \\303\\251' > README.md; truncate -s 7 README.md");
+    assert_eq!(fs::read(sample.root().join("README.md")).unwrap(), b"Dyson \xc3");
+}
+
+#[test]
+fn a_large_binary_file_can_be_overwritten() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    mount.shell("head -c 70000000 /dev/zero > new.bin; echo end >> new.bin; cp new.bin photo.png");
+    mount.shell("cmp new.bin photo.png; cp new.bin README.md; cp photo.png new.bin");
+    for path in ["new.bin", "photo.png", "README.md"] {
+        assert_eq!(fs::metadata(sample.root().join(path)).unwrap().len(), 70_000_004, "{path}");
+    }
+}
+
+#[test]
+fn an_ignore_rule_that_is_taken_back_leaves_no_trace() {
+    let sample = Sample::new();
+    write(&sample.root(), "schema.sql", "Dyson v1\n");
+    let mount = sample.mount();
+    mount.shell("rules=$(cat .gitignore); echo '*.sql' >> .gitignore; ls; ! cat schema.sql 2>&1; echo \"$rules\" > .gitignore");
+    assert_eq!(mount.read("schema.sql"), "Myson v1\n");
+    mount.shell("echo 'Myson v2' > schema.sql");
+    assert_eq!(sample.read("schema.sql"), "Dyson v2\n");
+}
+
+#[test]
+fn a_stand_in_follows_its_directory() {
+    let sample = Sample::new();
+    write(&sample.root(), ".greybox/logo.svg", "neutral");
+    write(&sample.root(), "web/logo.svg", "Dyson logo");
+    sample.configure("[[files.replace]]\npath = \"web/logo.svg\"\nwith = \".greybox/logo.svg\"\n");
+    let mount = sample.mount();
+    mount.shell("mv web site; ! sh -c 'echo x > site/logo.svg' 2>&1");
+    assert_eq!(mount.read("site/logo.svg"), "neutral");
+    assert_eq!(sample.read("site/logo.svg"), "Dyson logo");
+    drop(mount);
+    // The next sandbox would show the real logo, so it does not start.
+    let refused = sample.greybox(&["check"]).assert().code(1).get_output().stdout.clone();
+    assert!(text(&refused).contains("web/logo.svg: listed in files.replace"), "{}", text(&refused));
+}
+
+#[test]
+fn a_file_that_is_being_read_can_be_truncated() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    let reader = fs::File::open(mount.view.join("README.md")).unwrap();
+    mount.shell("python3 -c 'import os; os.truncate(\"README.md\", 7)'");
+    assert_eq!(sample.read("README.md"), "# Dyson");
+    drop(reader);
+    assert_eq!(sample.read("README.md"), "# Dyson");
+}
+
+#[test]
+fn a_version_that_is_overwritten_at_the_same_moment_is_kept() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    let real = sample.root().join("README.md");
+    let rescued = || {
+        let state = fs::read_dir(sample.directory.path().join("state")).unwrap();
+        let directory = state.flatten().next().unwrap().path().join("rescued");
+        let mut found: Vec<String> = fs::read_dir(directory)
+            .into_iter()
+            .flatten()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        found.sort();
+        found
+    };
+    let write_inside = |text: &str, meanwhile: &dyn Fn()| {
+        let mut file = fs::File::create(mount.view.join("README.md")).unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        meanwhile();
+        drop(file);
+        // The end of this handle must not save what the next one writes.
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    write_inside("Myson 1\n", &|| fs::write(&real, "Dyson, edited outside\n").unwrap());
+    assert_eq!(sample.read("README.md"), "Dyson 1\n");
+    assert_eq!(rescued(), ["Dyson, edited outside\n"]);
+
+    write_inside("Myson 2\n", &|| {
+        fs::write(real.with_extension("new"), "Dyson, replaced outside\n").unwrap();
+        fs::rename(real.with_extension("new"), &real).unwrap();
+    });
+    assert_eq!(sample.read("README.md"), "Dyson 2\n");
+    assert_eq!(rescued().len(), 2);
+
+    write_inside("Myson 3\n", &|| fs::remove_file(&real).unwrap());
+    assert!(!real.exists());
+    assert_eq!(rescued().first().unwrap(), "Dyson 3\n");
+}
+
+#[test]
+fn a_name_can_be_used_again_soon_after_a_deletion_outside() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    mount.shell("echo x > new.log; mv new.log notes.md");
+    fs::remove_file(sample.root().join("notes.md")).unwrap();
+    std::thread::sleep(Duration::from_millis(1200));
+    mount.shell("echo Myson > notes.md");
+    assert_eq!(sample.read("notes.md"), "Dyson\n");
 }

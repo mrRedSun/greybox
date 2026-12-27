@@ -119,6 +119,11 @@ impl State {
         self.directory.join("lent")
     }
 
+    /// Versions of files that two programs saved at the same moment.
+    pub fn rescued(&self) -> PathBuf {
+        self.directory.join("rescued")
+    }
+
     /// Where the view is mounted for `greybox run`.
     pub fn view(&self) -> PathBuf {
         self.directory.join("view")

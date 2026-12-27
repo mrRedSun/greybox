@@ -252,7 +252,7 @@ pub fn verify(start: &Path, name: &str) -> Result<bool> {
     };
     let findings = [
         section(
-            "Names that did not translate back; correct them in these files:",
+            "The mapping does not hold here; correct these files or the configuration:",
             mapping.iter().map(ToString::to_string),
         ),
         section(
@@ -301,6 +301,7 @@ pub fn clean(start: &Path, name: &str) -> Result<()> {
         return Ok(());
     }
     let _lock = state.acquire()?;
+    crate::login::recover(&state)?;
     std::fs::remove_dir_all(state.directory())
         .with_context(|| format!("cannot delete {}", state.directory().display()))?;
     say(format_args!("Deleted {}", state.directory().display()));

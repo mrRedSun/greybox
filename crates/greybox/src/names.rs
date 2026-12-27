@@ -5,6 +5,13 @@ use std::path::{Path, PathBuf};
 
 use greybox_core::Lexicon;
 
+/// The new path of something inside a renamed directory, or of the renamed
+/// path itself.
+pub fn moved(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
+    // Joining an empty rest would add a slash.
+    path.strip_prefix(old).ok().map(|rest| new.iter().chain(rest).collect())
+}
+
 /// Translates one file name to its real form. `None` when the name has no
 /// real form that would be shown as this name again.
 fn real_name(lexicon: &Lexicon, shown: &OsStr) -> Option<String> {

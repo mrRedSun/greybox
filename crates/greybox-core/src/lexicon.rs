@@ -243,6 +243,18 @@ impl Lexicon {
         self.from_alias.replace_all(text, &self.reals)
     }
 
+    /// Like [`Lexicon::disguise`], for text that is not valid UTF-8 throughout.
+    #[must_use]
+    pub fn disguise_bytes(&self, text: &[u8]) -> Vec<u8> {
+        self.from_real.replace_all_bytes(text, &self.aliases)
+    }
+
+    /// Like [`Lexicon::restore`], for text that is not valid UTF-8 throughout.
+    #[must_use]
+    pub fn restore_bytes(&self, text: &[u8]) -> Vec<u8> {
+        self.from_alias.replace_all_bytes(text, &self.reals)
+    }
+
     /// Finds a real term in any letter case, as UTF-8 or UTF-16.
     #[must_use]
     pub fn find_real(&self, bytes: &[u8]) -> Option<std::ops::Range<usize>> {

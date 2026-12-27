@@ -376,7 +376,9 @@ impl Filesystem for Adapter {
 
     fn flush(&self, _: &Request, ino: INodeNo, fh: FileHandle, _: LockOwner, reply: ReplyEmpty) {
         let result = self.0.handle(fh.0).and_then(|handle| match handle {
-            Handle::Document { document, .. } => self.0.save(ino.0, &mut lock(&document)),
+            Handle::Document { document, .. } => {
+                self.0.save_on_request(ino.0, &mut lock(&document))
+            }
             Handle::File { .. } | Handle::Directory(_) => Ok(()),
         });
         answer(result, reply);
@@ -406,7 +408,7 @@ impl Filesystem for Adapter {
         let result = self.0.handle(fh.0).and_then(|handle| match handle {
             Handle::Document { document, .. } => {
                 let mut document = lock(&document);
-                self.0.save(ino.0, &mut document)?;
+                self.0.save_on_request(ino.0, &mut document)?;
                 document.file.sync_data()
             }
             Handle::File { file, .. } => file.sync_data(),

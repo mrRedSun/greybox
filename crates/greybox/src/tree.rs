@@ -12,6 +12,7 @@ use greybox_core::Curtain;
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
 
+use crate::names::moved;
 use crate::out::tell;
 
 /// Where a path is stored.
@@ -27,6 +28,14 @@ pub enum Place {
 
 type Rules = Option<Arc<Gitignore>>;
 
+/// Which version of the `.gitignore` files counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Version {
+    /// As it was when the tree was opened, before the sandbox could edit it.
+    First,
+    Current,
+}
+
 /// One repository: the outermost one, a submodule, or a plain clone.
 #[derive(Debug)]
 struct Repository {
@@ -36,6 +45,8 @@ struct Repository {
     general: Vec<Gitignore>,
     /// `.gitignore` files by directory, read when first needed.
     by_directory: RwLock<HashMap<PathBuf, Rules>>,
+    /// The same as it was when the tree was opened.
+    first: HashMap<PathBuf, Rules>,
 }
 
 /// The visible structure of a checkout.
@@ -100,12 +111,19 @@ impl Repository {
                 .map(|name| prefix.join(path_from(name)))
                 .collect();
         }
-        let repository =
-            Self { prefix: prefix.to_owned(), general, by_directory: RwLock::default() };
+        let repository = Self {
+            prefix: prefix.to_owned(),
+            general,
+            by_directory: RwLock::default(),
+            first: HashMap::new(),
+        };
         Ok((repository, tracked))
     }
 
-    fn rules(&self, root: &Path, directory: &Path) -> Rules {
+    fn rules(&self, root: &Path, directory: &Path, version: Version) -> Rules {
+        if version == Version::First {
+            return self.first.get(directory).cloned().flatten();
+        }
         let known = self
             .by_directory
             .read()
@@ -123,7 +141,7 @@ impl Repository {
     }
 
     /// Whether the rules match this path itself, leaving out its parents.
-    fn matches(&self, root: &Path, path: &Path, is_directory: bool) -> bool {
+    fn matches(&self, root: &Path, path: &Path, is_directory: bool, version: Version) -> bool {
         let relative_to = |base: &Path| path.strip_prefix(base).ok().map(Path::to_owned);
         let decision = |rules: &Gitignore, base: &Path| {
             relative_to(base).and_then(|relative| match rules.matched(relative, is_directory) {
@@ -136,7 +154,7 @@ impl Repository {
             path.ancestors().skip(1).take_while(|directory| directory.starts_with(&self.prefix));
         for directory in directories {
             if let Some(ignored) =
-                self.rules(root, directory).and_then(|rules| decision(&rules, directory))
+                self.rules(root, directory, version).and_then(|rules| decision(&rules, directory))
             {
                 return ignored;
             }
@@ -167,6 +185,10 @@ impl Tree {
             tree.add(prefix)?;
         }
         tree.discover(Path::new(""))?;
+        for repository in &mut tree.repositories {
+            let rules = repository.by_directory.get_mut().unwrap_or_else(PoisonError::into_inner);
+            repository.first.clone_from(rules);
+        }
         Ok(tree)
     }
 
@@ -232,8 +254,16 @@ impl Tree {
         if let Some(place) = self.concealed_place(path) {
             return place;
         }
+        if self.is_ignored(path, is_directory, Version::Current) {
+            Place::Ignored
+        } else {
+            Place::Shared
+        }
+    }
+
+    fn is_ignored(&self, path: &Path, is_directory: bool, version: Version) -> bool {
         let Some(repository) = self.repository_of(path) else {
-            return Place::Shared;
+            return false;
         };
         let mut lineage: Vec<&Path> = path
             .ancestors()
@@ -242,10 +272,9 @@ impl Tree {
             })
             .collect();
         lineage.reverse();
-        let ignored = lineage.iter().any(|ancestor| {
-            repository.matches(&self.root, ancestor, *ancestor != path || is_directory)
-        });
-        if ignored { Place::Ignored } else { Place::Shared }
+        lineage.iter().any(|ancestor| {
+            repository.matches(&self.root, ancestor, *ancestor != path || is_directory, version)
+        })
     }
 
     fn concealed_place(&self, path: &Path) -> Option<Place> {
@@ -253,8 +282,15 @@ impl Tree {
         path.ancestors().find_map(|ancestor| concealed.get(ancestor)).copied()
     }
 
-    /// Keeps a file of the user out of sight from now on.
-    pub fn conceal(&self, path: &Path, place: Place) {
+    /// Keeps a file of the user out of sight, unless only a rule that the
+    /// sandbox made ignores it. That rule may be taken back.
+    pub fn conceal_known(&self, path: &Path, place: Place, is_directory: bool) {
+        if place == Place::Hidden || self.is_ignored(path, is_directory, Version::First) {
+            self.conceal(path, place);
+        }
+    }
+
+    fn conceal(&self, path: &Path, place: Place) {
         self.concealed
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -264,14 +300,15 @@ impl Tree {
     /// Follows the rename of a shared path: what was out of sight stays so,
     /// and what was shared stays shared.
     pub fn renamed(&self, from: &Path, to: &Path) {
-        let moved = |path: &PathBuf| path.strip_prefix(from).ok().map(|rest| to.join(rest));
         let mut concealed = self.concealed.write().unwrap_or_else(PoisonError::into_inner);
-        let below: Vec<_> =
-            concealed.iter().filter_map(|(path, place)| Some((moved(path)?, *place))).collect();
+        let below: Vec<_> = concealed
+            .iter()
+            .filter_map(|(path, place)| Some((moved(path, from, to)?, *place)))
+            .collect();
         concealed.extend(below);
         drop(concealed);
         let mut pinned = self.pinned.write().unwrap_or_else(PoisonError::into_inner);
-        let below: Vec<_> = pinned.iter().filter_map(moved).collect();
+        let below: Vec<_> = pinned.iter().filter_map(|path| moved(path, from, to)).collect();
         pinned.extend(below);
         drop(pinned);
         self.pin(to);

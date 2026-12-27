@@ -82,13 +82,14 @@ Such a directory can be emptied but not deleted. `rm -rf node_modules` reports
 `direct_ignored = false` if a tool insists on deleting it.
 
 Measured on one server, in milliseconds for each small file: writing 0.04 on
-the disk and 0.2 in the view, reading 0.02 on the disk and 0.1 in the view.
+the disk and 0.3 in the view, reading 0.02 on the disk and 0.3 in the view.
 
 ## Working at the same time
 
 You and the agent can edit the same checkout. A change you save is seen at the
 next access, and an append goes to the end of your version. If both rewrite the
-same file, the last one wins, as with any two programs. If you add an alias to a
+same file, the last one wins, as with any two programs; if that happens within
+the same second, `verify` says where the other version is kept. If you add an alias to a
 file yourself, the sandbox can only read that file, and `verify` says so.
 
 ## Several at once

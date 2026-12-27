@@ -9,7 +9,7 @@ use greybox_core::{Content, Lexicon, classify};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inspection {
     /// Text to translate, as stored.
-    Text(String),
+    Text(Vec<u8>),
     /// Binary or large, without a real term in it.
     Plain,
     /// Binary or large, with a real term in it.
@@ -47,7 +47,7 @@ pub fn inspect(file: &mut File, lexicon: &Lexicon, max_text: u64) -> io::Result<
         file.seek(SeekFrom::Start(0))?;
         file.read_to_end(&mut bytes)?;
         match classify(&bytes, max_text) {
-            Content::Text(text) => return Ok(Inspection::Text(text.to_owned())),
+            Content::Text(_) => return Ok(Inspection::Text(bytes)),
             Content::Opaque => {}
         }
     }

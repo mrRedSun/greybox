@@ -90,12 +90,38 @@ impl Lent {
     }
 }
 
+fn user_home() -> Result<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from).context("HOME is not set")
+}
+
+/// Copies back what the agent renewed in a run that was killed.
+///
+/// # Errors
+/// When a file cannot be read or written.
+pub fn recover(state: &State) -> Result<()> {
+    if !state.lent().is_dir() {
+        return Ok(());
+    }
+    let home = user_home()?;
+    for receipt in files_below(&state.lent())? {
+        let relative = receipt.strip_prefix(state.lent())?;
+        // Without the original there is nothing to renew.
+        if let Ok(outside) = home.join(relative).canonicalize() {
+            let inside = state.home().join(relative);
+            Lent { outside, inside, receipt }.give_back()?;
+        }
+    }
+    Ok(())
+}
+
 impl Logins {
     /// Copies the files of `run.home` into the sandbox home.
     ///
     /// # Errors
     /// When a file cannot be read or written.
-    pub fn lend(project: &Project, home: &Path, state: &State) -> Result<Self> {
+    pub fn lend(project: &Project, state: &State) -> Result<Self> {
+        recover(state)?;
+        let home = user_home()?;
         let mut all = Vec::new();
         for path in project.config.run.home.iter().filter_map(|path| path.strip_prefix("~/")) {
             if !home.join(path).exists() {
@@ -103,7 +129,7 @@ impl Logins {
                 continue;
             }
             for named in files_below(&home.join(path))? {
-                let relative = named.strip_prefix(home)?;
+                let relative = named.strip_prefix(&home)?;
                 let lent = Lent {
                     inside: state.home().join(relative),
                     receipt: state.lent().join(relative),
@@ -112,8 +138,6 @@ impl Logins {
                         .canonicalize()
                         .with_context(|| format!("cannot open {}", named.display()))?,
                 };
-                // Left by a run that was killed.
-                lent.give_back()?;
                 let content = std::fs::read(&lent.outside)
                     .with_context(|| format!("cannot read {}", named.display()))?;
                 if project.lexicon.find_real(&content).is_some() {
@@ -123,8 +147,9 @@ impl Logins {
                     ));
                 }
                 let mode = std::fs::metadata(&lent.outside)?.permissions().mode();
-                place(&lent.receipt, &content, 0o600)?;
+                // The receipt comes last: it says that the copy is complete.
                 place(&lent.inside, &content, mode & 0o7777)?;
+                place(&lent.receipt, &content, 0o600)?;
                 all.push(lent);
             }
         }

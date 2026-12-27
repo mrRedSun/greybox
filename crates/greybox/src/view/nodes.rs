@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::names::moved;
+
 pub const ROOT: u64 = 1;
 
 #[derive(Debug)]
@@ -87,16 +89,15 @@ impl Nodes {
     /// Follows a rename, for a directory with everything below it.
     pub fn rename(&mut self, from: &Path, to: &Path, is_directory: bool) {
         self.detach(to);
-        let moved: Vec<PathBuf> = if is_directory {
+        let affected: Vec<PathBuf> = if is_directory {
             self.by_path.keys().filter(|path| path.starts_with(from)).cloned().collect()
         } else {
             vec![from.to_owned()]
         };
-        for old in moved {
-            let Ok(rest) = old.strip_prefix(from) else {
+        for old in affected {
+            let Some(new) = moved(&old, from, to) else {
                 continue;
             };
-            let new = if rest.as_os_str().is_empty() { to.to_owned() } else { to.join(rest) };
             if let Some(inode) = self.by_path.remove(&old) {
                 self.by_path.insert(new.clone(), inode);
                 if let Some(node) = self.by_inode.get_mut(&inode) {

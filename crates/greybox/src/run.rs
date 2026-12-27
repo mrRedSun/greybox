@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::unix::process::ExitStatusExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -142,8 +142,7 @@ pub fn run(start: &Path, name: &str, command: &[String]) -> Result<u8> {
     let location = Location { real: prepared.project.tree.root().to_owned(), shown: shown.clone() };
     let lexicon = Arc::new(prepared.project.lexicon.clone());
     let arguments = translated_arguments(arguments, &location, &lexicon)?;
-    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
-    let logins = Logins::lend(&prepared.project, &home, &prepared.state)?;
+    let logins = Logins::lend(&prepared.project, &prepared.state)?;
     let direct = if prepared.project.config.run.direct_ignored {
         prepared.ignored_directories()?
     } else {

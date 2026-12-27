@@ -32,6 +32,7 @@ enum Problem {
     Name(ConflictKind),
     SameName(PathBuf),
     NameNotText,
+    NothingToReplace,
 }
 
 impl fmt::Display for Finding {
@@ -45,6 +46,9 @@ impl fmt::Display for Finding {
             Problem::Name(kind) => ("file name: ", kind),
             Problem::SameName(other) => {
                 return write!(f, ": gets the same name as {}", other.display());
+            }
+            Problem::NothingToReplace => {
+                return write!(f, ": listed in files.replace, but it does not exist");
             }
             Problem::NameNotText => return write!(f, ": the file name is not valid UTF-8"),
         };
@@ -106,6 +110,7 @@ fn check_file(project: &Project, path: &Path, report: &mut Report) -> Result<()>
         .with_context(|| format!("cannot read {}", absolute.display()))?;
     match inspection {
         Inspection::Text(text) => {
+            let text = String::from_utf8_lossy(&text);
             report.text_files += 1;
             report.similar.extend(
                 project
@@ -161,6 +166,19 @@ fn same_names(project: &Project, entries: &[Entry]) -> Vec<Finding> {
         .collect()
 }
 
+/// A file that moved away from its stand-in would be shown as it is.
+fn lost_stand_ins(project: &Project) -> Vec<Finding> {
+    let paths = project.config.files.replace.iter().map(|replacement| Path::new(&replacement.path));
+    paths
+        .filter(|path| project.tree.root().join(path).symlink_metadata().is_err())
+        .map(|path| Finding {
+            path: path.to_owned(),
+            line: None,
+            problem: Problem::NothingToReplace,
+        })
+        .collect()
+}
+
 /// Translates every visible file and name there and back.
 ///
 /// # Errors
@@ -179,7 +197,8 @@ pub fn check(project: &Project) -> Result<Report> {
             .map(|worker| worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
             .collect()
     });
-    let mut total = Report { findings: same_names(project, &entries), ..Report::default() };
+    let mut total = Report { findings: lost_stand_ins(project), ..Report::default() };
+    total.findings.extend(same_names(project, &entries));
     for part in parts {
         let part = part?;
         total.findings.extend(part.findings);
