@@ -88,24 +88,24 @@ mod tests {
     use super::{Location, real_path};
 
     fn lexicon() -> Lexicon {
-        Lexicon::compile(&[TermSpec { real: "Dyson".into(), alias: "Myson".into(), exact: false }])
+        Lexicon::compile(&[TermSpec { real: "Quxon".into(), alias: "Muxon".into(), exact: false }])
             .unwrap()
     }
 
     #[test]
     fn a_name_with_a_real_term_has_no_real_form() {
-        assert_eq!(real_path(&lexicon(), Path::new("a/myson.c")).unwrap(), Path::new("a/dyson.c"));
-        assert_eq!(real_path(&lexicon(), Path::new("a/dyson.c")), None);
+        assert_eq!(real_path(&lexicon(), Path::new("a/muxon.c")).unwrap(), Path::new("a/quxon.c"));
+        assert_eq!(real_path(&lexicon(), Path::new("a/quxon.c")), None);
     }
 
     #[test]
     fn the_location_is_translated_both_ways() {
-        let location = Location { real: "/home/me/dyson".into(), shown: "/work/myson".into() };
-        let real = "fix /home/me/dyson/src/Dyson.c";
-        let shown = "fix /work/myson/src/Myson.c";
+        let location = Location { real: "/home/me/quxon".into(), shown: "/work/muxon".into() };
+        let real = "fix /home/me/quxon/src/Quxon.c";
+        let shown = "fix /work/muxon/src/Muxon.c";
         assert_eq!(location.disguise(&lexicon(), real), shown);
         assert_eq!(location.restore(&lexicon(), shown), real);
-        let target = location.shown_target(&lexicon(), Path::new("/home/me/dyson/dyson.txt"));
-        assert_eq!(target.unwrap(), Path::new("/work/myson/myson.txt"));
+        let target = location.shown_target(&lexicon(), Path::new("/home/me/quxon/quxon.txt"));
+        assert_eq!(target.unwrap(), Path::new("/work/muxon/muxon.txt"));
     }
 }

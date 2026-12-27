@@ -25,5 +25,5 @@ Leave out links to issues, pull requests and internal pages. They cannot be
 opened, and they tell more than the terms cover.
 
 Write with the real names; greybox translates them. Descriptions are not
-translated: "the market leader for bagless vacuum cleaners" says as much as a
+translated: "the market leader for rocket-powered skates" says as much as a
 name. Describe the task, and leave the company out.

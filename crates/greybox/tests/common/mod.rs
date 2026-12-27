@@ -44,16 +44,16 @@ impl Sample {
         let library = sample.directory.path().join("library");
         repository(
             &library,
-            &[(".gitignore", "out/\n"), ("src/dyson_lib.c", "// Dyson library\n")],
+            &[(".gitignore", "out/\n"), ("src/quxon_lib.c", "// Quxon library\n")],
         );
         repository(
             &root,
             &[
                 (".gitignore", "/target/\nclones/\n*.log\n.env\nkept.log\n"),
-                ("README.md", "# Dyson\n\nMade by dyson.com for DYSON users.\n"),
-                ("src/DysonClient.ts", "export class DysonClient {}\n"),
-                (".agents/skills/deploy/SKILL.md", "Deploy to Dyson\n"),
-                (".agents/skills/review/SKILL.md", "Review for Dyson\n"),
+                ("README.md", "# Quxon\n\nMade by quxon.com for QUXON users.\n"),
+                ("src/QuxonClient.ts", "export class QuxonClient {}\n"),
+                (".agents/skills/deploy/SKILL.md", "Deploy to Quxon\n"),
+                (".agents/skills/review/SKILL.md", "Review for Quxon\n"),
             ],
         );
         git(&root, &["submodule", "add", "-q", library.to_str().unwrap(), "modules/lib"]);
@@ -61,11 +61,11 @@ impl Sample {
         git(&root, &["add", "-f", "kept.log"]);
         git(&root, &["commit", "-qm", "library"]);
         git(&root, &["clone", "-q", library.to_str().unwrap(), "clones"]);
-        write(&root, "clones/out/a.o", "dyson object\n");
-        write(&root, "modules/lib/out/b.o", "dyson object\n");
-        write(&root, "target/debug/app", "dyson binary\n");
-        write(&root, ".env", "DYSON_KEY=1\n");
-        write(&root, "logo.png", b"\x89PNG\0\0Dyson logo");
+        write(&root, "clones/out/a.o", "quxon object\n");
+        write(&root, "modules/lib/out/b.o", "quxon object\n");
+        write(&root, "target/debug/app", "quxon binary\n");
+        write(&root, ".env", "QUXON_KEY=1\n");
+        write(&root, "logo.png", b"\x89PNG\0\0Quxon logo");
         write(&root, "photo.png", b"\x89PNG\0\0nothing");
         sample.configure("");
         sample
@@ -73,11 +73,11 @@ impl Sample {
 
     /// The path of the sample carries the brand, as real ones do.
     pub fn root(&self) -> PathBuf {
-        self.directory.path().canonicalize().unwrap().join("dyson-app")
+        self.directory.path().canonicalize().unwrap().join("quxon-app")
     }
 
     pub fn configure(&self, more: &str) {
-        let terms = "[[terms]]\nreal = \"Dyson\"\nalias = \"Myson\"\n";
+        let terms = "[[terms]]\nreal = \"Quxon\"\nalias = \"Muxon\"\n";
         write(&self.root(), ".greybox/config.toml", format!("{terms}{more}"));
     }
 

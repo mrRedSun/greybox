@@ -18,7 +18,7 @@ fn sandboxed(sample: &Sample, script: &str) -> assert_cmd::Command {
 
 fn home(sample: &Sample) -> PathBuf {
     let home = sample.directory.path().join("home");
-    write(&home, ".gitconfig", "[user]\nname = Dyson Employee\n");
+    write(&home, ".gitconfig", "[user]\nname = Quxon Employee\n");
     write(&home, ".agent/token", "old");
     write(&home, "secret", "x");
     home
@@ -33,19 +33,19 @@ fn the_task_goes_in_translated_and_the_report_comes_back_restored() {
     let sample = Sample::new();
     let shown = output(&mut sandboxed(
         &sample,
-        "test \"$(cat README.md | head -1)\" = '# Dyson' && echo 'For Dyson: done in '$PWD",
+        "test \"$(cat README.md | head -1)\" = '# Quxon' && echo 'For Quxon: done in '$PWD",
     ));
-    assert_eq!(shown, format!("For Dyson: done in {}\n", sample.root().display()));
+    assert_eq!(shown, format!("For Quxon: done in {}\n", sample.root().display()));
 
-    let piped = output(sandboxed(&sample, "cat; cat >&2 README.md").write_stdin("dyson\nin"));
-    assert_eq!(piped, "dyson\nin");
+    let piped = output(sandboxed(&sample, "cat; cat >&2 README.md").write_stdin("quxon\nin"));
+    assert_eq!(piped, "quxon\nin");
 }
 
 #[test]
 fn a_task_with_an_uncovered_spelling_is_refused() {
     let sample = Sample::new();
-    let result = sandboxed(&sample, "echo DySon").assert().code(2);
-    assert!(text(&result.get_output().stderr).contains("DySon"));
+    let result = sandboxed(&sample, "echo QuXon").assert().code(2);
+    assert!(text(&result.get_output().stderr).contains("QuXon"));
 }
 
 #[test]
@@ -55,9 +55,9 @@ fn the_inside_says_nothing_about_the_outside() {
         pwd; whoami; hostname; echo $HOME; ls -A $HOME
         ls -d .git modules/lib/.git ../../home/dev/.gitconfig 2>&1 | grep -c 'No such'
         env | cut -d= -f1 | sort | tr '\\n' ' '; echo
-        { env; cat /proc/*/cmdline /proc/*/environ; } 2>/dev/null | tr '\\0' '\\n' | grep -ic 'dys[o]n'
-        grep -ril 'dys[o]n' /work /home /etc /run /tmp 2>/dev/null | wc -l
-        find / -xdev -iname '*dys[o]n*' 2>/dev/null | wc -l
+        { env; cat /proc/*/cmdline /proc/*/environ; } 2>/dev/null | tr '\\0' '\\n' | grep -ic 'qux[o]n'
+        grep -ril 'qux[o]n' /work /home /etc /run /tmp 2>/dev/null | wc -l
+        find / -xdev -iname '*qux[o]n*' 2>/dev/null | wc -l
         true";
     let shown = output(&mut sandboxed(&sample, script));
     let lines: Vec<&str> = shown.lines().collect();
@@ -72,11 +72,11 @@ fn work_lands_in_the_checkout_and_the_exit_code_is_passed_on() {
     let sample = Sample::new();
     sandboxed(
         &sample,
-        "echo 'by Myson' > modules/lib/new.c; mkdir target; echo o > target/o; exit 7",
+        "echo 'by Muxon' > modules/lib/new.c; mkdir target; echo o > target/o; exit 7",
     )
     .assert()
     .code(7);
-    assert_eq!(sample.read("modules/lib/new.c"), "by Dyson\n");
+    assert_eq!(sample.read("modules/lib/new.c"), "by Quxon\n");
     assert!(!sample.root().join("target/o").exists());
     assert!(!mounts().contains(sample.directory.path().to_str().unwrap()));
 }
@@ -84,12 +84,12 @@ fn work_lands_in_the_checkout_and_the_exit_code_is_passed_on() {
 #[test]
 fn a_renewed_login_is_given_back() {
     let sample = Sample::new();
-    sample.configure("[run]\nhome = [\"~/.agent\"]\nset = { MODE = \"for Dyson\" }\n");
+    sample.configure("[run]\nhome = [\"~/.agent\"]\nset = { MODE = \"for Quxon\" }\n");
     let shown = output(&mut sandboxed(
         &sample,
         "cat ~/.agent/token; echo new > ~/.agent/token; echo $MODE",
     ));
-    assert_eq!(shown, "oldfor Dyson\n");
+    assert_eq!(shown, "oldfor Quxon\n");
     let token = sample.directory.path().join("home/.agent/token");
     assert_eq!(std::fs::read_to_string(token).unwrap(), "new\n");
 }
@@ -132,12 +132,12 @@ fn toolchains_and_links_do_not_tell_names() {
     let sample = Sample::new();
     let home = home(&sample);
     write(&home, ".bun/bin/bun", "program");
-    write(&home, ".bun/bin/dyson-cli", "program");
+    write(&home, ".bun/bin/quxon-cli", "program");
     write(&home, ".bun/bin/greybox", "program");
-    std::os::unix::fs::symlink("/opt/dyson/x", home.join(".bun/bin/x")).unwrap();
+    std::os::unix::fs::symlink("/opt/quxon/x", home.join(".bun/bin/x")).unwrap();
     let shown = output(&mut sandboxed(
         &sample,
-        "ls -A ~/.bun/bin; stat -c %h /work/*/ /work/*/modules; grep -ciE 'dys[o]n|greyb[o]x' /proc/self/mountinfo || true",
+        "ls -A ~/.bun/bin; stat -c %h /work/*/ /work/*/modules; grep -ciE 'qux[o]n|greyb[o]x' /proc/self/mountinfo || true",
     ));
     assert_eq!(shown, "bun\n1\n1\n0\n");
 }

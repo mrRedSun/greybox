@@ -27,7 +27,7 @@ It exits with 0 when the mapping held, and with 1 when something needs a look:
 - **Made at a hidden path**: such files did not reach the checkout. Copy what
   you need by hand.
 
-`verify` cannot find an alias that the agent changed: "Mysons", "MYSN", an
+`verify` cannot find an alias that the agent changed: "Muxons", "MUXN", an
 acronym or a pun. Therefore continue:
 
 1. Read the whole difference in every changed repository. Look for leftovers of

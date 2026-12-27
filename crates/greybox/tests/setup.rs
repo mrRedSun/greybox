@@ -23,17 +23,17 @@ fn check_accepts_a_repository_with_nested_repositories() {
 #[test]
 fn check_names_file_and_line_of_each_conflict() {
     let sample = Sample::new();
-    write(&sample.root(), "clones/src/note.txt", "fine\nMyson was here\n");
-    write(&sample.root(), "odd.txt", "DySon\n");
-    write(&sample.root(), "myson.txt", "");
-    write(&sample.root(), "dyson.txt", "");
+    write(&sample.root(), "clones/src/note.txt", "fine\nMuxon was here\n");
+    write(&sample.root(), "odd.txt", "QuXon\n");
+    write(&sample.root(), "muxon.txt", "");
+    write(&sample.root(), "quxon.txt", "");
     let output = sample.greybox(&["check"]).assert().code(1);
     let shown = text(&output.get_output().stdout);
     for expected in [
-        "clones/src/note.txt:2: already contains the alias \"Myson\"",
-        "odd.txt:1: the spelling \"DySon\" is not covered",
-        "myson.txt: file name: already contains the alias",
-        "gets the same name as dyson.txt",
+        "clones/src/note.txt:2: already contains the alias \"Muxon\"",
+        "odd.txt:1: the spelling \"QuXon\" is not covered",
+        "muxon.txt: file name: already contains the alias",
+        "gets the same name as muxon.txt",
     ] {
         assert!(shown.contains(expected), "missing {expected:?} in {shown}");
     }
@@ -42,19 +42,19 @@ fn check_names_file_and_line_of_each_conflict() {
 #[test]
 fn check_leaves_ignored_and_hidden_files_out() {
     let sample = Sample::new();
-    write(&sample.root(), "target/x.txt", "Myson");
-    write(&sample.root(), "modules/lib/out/x.txt", "Myson");
-    write(&sample.root(), "secret/x.txt", "Myson");
+    write(&sample.root(), "target/x.txt", "Muxon");
+    write(&sample.root(), "modules/lib/out/x.txt", "Muxon");
+    write(&sample.root(), "secret/x.txt", "Muxon");
     sample.configure("[files]\nhide = [\"secret/\"]\n");
     sample.greybox(&["check"]).assert().success();
-    write(&sample.root(), "kept.log", "Myson");
+    write(&sample.root(), "kept.log", "Muxon");
     sample.greybox(&["check"]).assert().code(1);
 }
 
 #[test]
 fn a_clone_deep_in_an_ignored_directory_can_be_included() {
     let sample = Sample::new();
-    write(&sample.root(), "target/deep/clone/a.txt", "Dyson");
+    write(&sample.root(), "target/deep/clone/a.txt", "Quxon");
     git(&sample.root().join("target/deep/clone"), &["init", "-q"]);
     sample.configure("[repos]\ninclude = [\"target/deep/clone\"]\n");
     let output = sample.greybox(&["check"]).assert().success();
@@ -67,11 +67,11 @@ fn init_sets_up_once_and_keeps_the_configuration() {
     std::fs::remove_dir_all(sample.root().join(".greybox")).unwrap();
     sample.greybox(&["check"]).assert().code(2);
     sample.greybox(&["init"]).assert().success();
-    assert!(sample.read(".greybox/config.toml").contains("Found: \"dyson-app\""));
+    assert!(sample.read(".greybox/config.toml").contains("Found: \"quxon-app\""));
     assert!(sample.read(".claude/skills/greybox/SKILL.md").contains("name: greybox"));
 
     sample.configure("");
     sample.greybox(&["init"]).assert().success();
-    assert!(sample.read(".greybox/config.toml").contains("Myson"));
+    assert!(sample.read(".greybox/config.toml").contains("Muxon"));
     sample.greybox(&["check"]).assert().success();
 }

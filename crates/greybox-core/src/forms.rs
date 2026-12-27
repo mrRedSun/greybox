@@ -90,8 +90,8 @@ mod tests {
 
     #[test]
     fn one_word_keeps_its_letter_case() {
-        for (spelling, expected) in [("Dyson", "Myson"), ("dyson", "myson"), ("DYSON", "MYSON")] {
-            assert_eq!(alias_of("Dyson", "Myson", spelling).as_deref(), Some(expected));
+        for (spelling, expected) in [("Quxon", "Muxon"), ("quxon", "muxon"), ("QUXON", "MUXON")] {
+            assert_eq!(alias_of("Quxon", "Muxon", spelling).as_deref(), Some(expected));
         }
     }
 
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn needles_cover_each_separator_once() {
-        assert_eq!(needles("Dyson"), ["dyson"]);
+        assert_eq!(needles("Quxon"), ["quxon"]);
         assert_eq!(
             needles("acmeCloud"),
             ["acme cloud", "acme-cloud", "acme.cloud", "acme_cloud", "acmecloud"]

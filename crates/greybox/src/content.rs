@@ -64,12 +64,12 @@ mod tests {
 
     #[test]
     fn a_term_across_two_chunks_is_found() {
-        let spec = TermSpec { real: "Dyson".into(), alias: "Myson".into(), exact: false };
+        let spec = TermSpec { real: "Quxon".into(), alias: "Muxon".into(), exact: false };
         let lexicon = Lexicon::compile(&[spec]).unwrap();
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(&vec![0; CHUNK - 2]).unwrap();
         assert_eq!(inspect(&mut file, &lexicon, 10).unwrap(), Inspection::Plain);
-        file.write_all(b"Dyson").unwrap();
+        file.write_all(b"Quxon").unwrap();
         assert_eq!(inspect(&mut file, &lexicon, 10).unwrap(), Inspection::Telling);
     }
 }
