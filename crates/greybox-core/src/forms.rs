@@ -25,10 +25,7 @@ fn words(term: &str) -> Vec<String> {
 fn capitalized(word: &str) -> String {
     let mut characters = word.chars();
     characters.next().map_or_else(String::new, |first| {
-        first
-            .to_uppercase()
-            .chain(characters.flat_map(char::to_lowercase))
-            .collect()
+        first.to_uppercase().chain(characters.flat_map(char::to_lowercase)).collect()
     })
 }
 
@@ -44,13 +41,7 @@ fn first_then_rest(
     words
         .iter()
         .enumerate()
-        .map(|(position, word)| {
-            if position == 0 {
-                first(word)
-            } else {
-                rest(word)
-            }
-        })
+        .map(|(position, word)| if position == 0 { first(word) } else { rest(word) })
         .collect()
 }
 
@@ -81,10 +72,8 @@ pub(crate) fn paired(real: &str, alias: &str) -> Vec<(String, String)> {
 /// Lower-case spellings with every separator, for searches that ignore case.
 pub(crate) fn needles(term: &str) -> Vec<String> {
     let lower = lowered(&words(term));
-    let mut needles: Vec<String> = SEPARATORS
-        .iter()
-        .map(|separator| lower.join(separator))
-        .collect();
+    let mut needles: Vec<String> =
+        SEPARATORS.iter().map(|separator| lower.join(separator)).collect();
     needles.push(term.to_lowercase());
     needles.sort_unstable();
     needles.dedup();
@@ -96,18 +85,13 @@ mod tests {
     use super::{needles, paired};
 
     fn alias_of(real: &str, alias: &str, spelling: &str) -> Option<String> {
-        paired(real, alias)
-            .into_iter()
-            .find_map(|(from, to)| (from == spelling).then_some(to))
+        paired(real, alias).into_iter().find_map(|(from, to)| (from == spelling).then_some(to))
     }
 
     #[test]
     fn one_word_keeps_its_letter_case() {
         for (spelling, expected) in [("Dyson", "Myson"), ("dyson", "myson"), ("DYSON", "MYSON")] {
-            assert_eq!(
-                alias_of("Dyson", "Myson", spelling).as_deref(),
-                Some(expected)
-            );
+            assert_eq!(alias_of("Dyson", "Myson", spelling).as_deref(), Some(expected));
         }
     }
 
@@ -121,10 +105,7 @@ mod tests {
             ("acme.cloud", "north.peak"),
             ("Acme cloud", "North peak"),
         ] {
-            assert_eq!(
-                alias_of("Acme Cloud", "North Peak", spelling).as_deref(),
-                Some(expected)
-            );
+            assert_eq!(alias_of("Acme Cloud", "North Peak", spelling).as_deref(), Some(expected));
         }
     }
 
@@ -133,13 +114,7 @@ mod tests {
         assert_eq!(needles("Dyson"), ["dyson"]);
         assert_eq!(
             needles("acmeCloud"),
-            [
-                "acme cloud",
-                "acme-cloud",
-                "acme.cloud",
-                "acme_cloud",
-                "acmecloud"
-            ]
+            ["acme cloud", "acme-cloud", "acme.cloud", "acme_cloud", "acmecloud"]
         );
     }
 }

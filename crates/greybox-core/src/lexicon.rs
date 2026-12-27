@@ -23,19 +23,11 @@ pub struct TermSpec {
 
 impl TermSpec {
     fn needles(&self) -> Vec<String> {
-        if self.exact {
-            Vec::new()
-        } else {
-            forms::needles(&self.real)
-        }
+        if self.exact { Vec::new() } else { forms::needles(&self.real) }
     }
 
     fn pairs(&self) -> Vec<(String, String)> {
-        if self.exact {
-            Vec::new()
-        } else {
-            forms::paired(&self.real, &self.alias)
-        }
+        if self.exact { Vec::new() } else { forms::paired(&self.real, &self.alias) }
     }
 
     /// Whether a text with this term in it would tell the term.
@@ -112,13 +104,8 @@ pub struct Lexicon {
 }
 
 fn usable(term: &str) -> bool {
-    term.chars()
-        .filter(|character| character.is_alphanumeric())
-        .count()
-        >= 2
-        && !term
-            .chars()
-            .any(|character| character == '/' || character.is_control())
+    term.chars().filter(|character| character.is_alphanumeric()).count() >= 2
+        && !term.chars().any(|character| character == '/' || character.is_control())
         && term.trim() == term
 }
 
@@ -164,11 +151,7 @@ fn utf16(text: &str) -> Vec<u8> {
 }
 
 fn line_at(text: &str, offset: usize) -> usize {
-    text.bytes()
-        .take(offset)
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1
+    text.bytes().take(offset).filter(|byte| *byte == b'\n').count() + 1
 }
 
 fn validate(specs: &[TermSpec]) -> Result<(), LexiconError> {
@@ -214,9 +197,7 @@ impl Lexicon {
     /// When a term is unusable or two terms contradict each other.
     pub fn compile(specs: &[TermSpec]) -> Result<Self, LexiconError> {
         validate(specs)?;
-        let exact = specs
-            .iter()
-            .map(|spec| (spec.real.clone(), spec.alias.clone()));
+        let exact = specs.iter().map(|spec| (spec.real.clone(), spec.alias.clone()));
         let derived = specs.iter().flat_map(TermSpec::pairs);
         let mut seen_reals = HashSet::new();
         let mut seen_aliases = HashSet::new();
@@ -243,18 +224,8 @@ impl Lexicon {
             from_real: table(&reals)?,
             from_alias: table(&aliases)?,
             any_real,
-            like_real: cores(
-                specs
-                    .iter()
-                    .filter(|spec| spec.exact)
-                    .map(|spec| &spec.real),
-            )?,
-            like_alias: cores(
-                specs
-                    .iter()
-                    .filter(|spec| spec.exact)
-                    .map(|spec| &spec.alias),
-            )?,
+            like_real: cores(specs.iter().filter(|spec| spec.exact).map(|spec| &spec.real))?,
+            like_alias: cores(specs.iter().filter(|spec| spec.exact).map(|spec| &spec.alias))?,
             reals,
             aliases,
         })
@@ -304,6 +275,29 @@ impl Lexicon {
         joined(&self.like_alias, text)
     }
 
+    /// Finds real terms that continue as an ordinary word, such as `dysonern`.
+    /// They arise when the sandbox writes a word that contains an alias.
+    #[must_use]
+    pub fn embedded_reals(&self, text: &str) -> Vec<(usize, String)> {
+        let lower = |side: Option<char>| side.is_some_and(char::is_lowercase);
+        self.from_real
+            .find_iter(text)
+            .filter_map(|found| {
+                let before = text.get(..found.start())?;
+                let after = text.get(found.end()..)?;
+                let term = text.get(found.range())?;
+                let continues = lower(term.chars().next_back()) && lower(after.chars().next());
+                let follows = lower(term.chars().next()) && lower(before.chars().next_back());
+                let end: String = after.chars().take_while(|next| next.is_lowercase()).collect();
+                let start = before.trim_end_matches(char::is_lowercase).len();
+                let start = if follows { before.get(start..)? } else { "" };
+                let end = if continues { end.as_str() } else { "" };
+                (continues || follows)
+                    .then(|| (line_at(text, found.start()), format!("{start}{term}{end}")))
+            })
+            .collect()
+    }
+
     /// Whether bytes contain an alias.
     #[must_use]
     pub fn contains_alias(&self, bytes: &[u8]) -> bool {
@@ -330,20 +324,16 @@ impl Lexicon {
         if back != text {
             let present = self.find_aliases(text);
             if present.is_empty() {
-                let same = back
-                    .bytes()
-                    .zip(text.bytes())
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                conflicts.push(Conflict {
-                    line: line_at(text, same),
-                    kind: ConflictKind::Irreversible,
-                });
+                let same = back.bytes().zip(text.bytes()).take_while(|(a, b)| a == b).count();
+                conflicts
+                    .push(Conflict { line: line_at(text, same), kind: ConflictKind::Irreversible });
             }
-            conflicts.extend(present.into_iter().map(|(line, alias)| Conflict {
-                line,
-                kind: ConflictKind::AliasPresent(alias),
-            }));
+            conflicts.extend(
+                present.into_iter().map(|(line, alias)| Conflict {
+                    line,
+                    kind: ConflictKind::AliasPresent(alias),
+                }),
+            );
         }
         conflicts
     }

@@ -14,12 +14,7 @@ pub fn git(directory: &Path, arguments: &[&str]) {
         .arg("-C")
         .arg(directory)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .args([
-            "-c",
-            "protocol.file.allow=always",
-            "-c",
-            "init.defaultBranch=main",
-        ])
+        .args(["-c", "protocol.file.allow=always", "-c", "init.defaultBranch=main"])
         .args(arguments)
         .output()
         .unwrap();
@@ -44,41 +39,24 @@ fn repository(directory: &Path, files: &[(&str, &str)]) {
 
 impl Sample {
     pub fn new() -> Self {
-        let sample = Self {
-            directory: tempfile::tempdir().unwrap(),
-        };
+        let sample = Self { directory: tempfile::tempdir().unwrap() };
         let root = sample.root();
         let library = sample.directory.path().join("library");
         repository(
             &library,
-            &[
-                (".gitignore", "out/\n"),
-                ("src/dyson_lib.c", "// Dyson library\n"),
-            ],
+            &[(".gitignore", "out/\n"), ("src/dyson_lib.c", "// Dyson library\n")],
         );
         repository(
             &root,
             &[
                 (".gitignore", "/target/\nclones/\n*.log\n.env\nkept.log\n"),
-                (
-                    "README.md",
-                    "# Dyson\n\nMade by dyson.com for DYSON users.\n",
-                ),
+                ("README.md", "# Dyson\n\nMade by dyson.com for DYSON users.\n"),
                 ("src/DysonClient.ts", "export class DysonClient {}\n"),
                 (".agents/skills/deploy/SKILL.md", "Deploy to Dyson\n"),
                 (".agents/skills/review/SKILL.md", "Review for Dyson\n"),
             ],
         );
-        git(
-            &root,
-            &[
-                "submodule",
-                "add",
-                "-q",
-                library.to_str().unwrap(),
-                "modules/lib",
-            ],
-        );
+        git(&root, &["submodule", "add", "-q", library.to_str().unwrap(), "modules/lib"]);
         write(&root, "kept.log", "tracked although ignored\n");
         git(&root, &["add", "-f", "kept.log"]);
         git(&root, &["commit", "-qm", "library"]);
@@ -95,20 +73,12 @@ impl Sample {
 
     /// The path of the sample carries the brand, as real ones do.
     pub fn root(&self) -> PathBuf {
-        self.directory
-            .path()
-            .canonicalize()
-            .unwrap()
-            .join("dyson-app")
+        self.directory.path().canonicalize().unwrap().join("dyson-app")
     }
 
     pub fn configure(&self, more: &str) {
         let terms = "[[terms]]\nreal = \"Dyson\"\nalias = \"Myson\"\n";
-        write(
-            &self.root(),
-            ".greybox/config.toml",
-            format!("{terms}{more}"),
-        );
+        write(&self.root(), ".greybox/config.toml", format!("{terms}{more}"));
     }
 
     pub fn greybox(&self, arguments: &[&str]) -> assert_cmd::Command {
@@ -170,16 +140,9 @@ impl Mount {
     }
 
     pub fn shell(&self, script: &str) -> String {
-        let output = Command::new("sh")
-            .args(["-ec", script])
-            .current_dir(&self.view)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{script}: {}",
-            text(&output.stderr)
-        );
+        let output =
+            Command::new("sh").args(["-ec", script]).current_dir(&self.view).output().unwrap();
+        assert!(output.status.success(), "{script}: {}", text(&output.stderr));
         text(&output.stdout)
     }
 }

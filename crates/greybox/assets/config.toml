@@ -3,11 +3,12 @@
 
 # One entry for each name to replace. Letter case and separators follow:
 # "Acme Cloud" also covers acme-cloud, acme_cloud, acmeCloud, ACME_CLOUD.
-# Choose an alias with as many words as the real name, not used anywhere here.
+# Choose an invented alias of the same length and number of words that is not
+# used anywhere here.
 #
 # [[terms]]
 # real = "Acme Cloud"
-# alias = "North Peak"
+# alias = "Norva Peek"
 #
 # For an odd spelling or a short prefix, match exactly this and nothing else:
 #

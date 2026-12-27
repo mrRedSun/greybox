@@ -1,18 +1,27 @@
 //! Login files of an agent, lent to the sandbox home.
+//!
+//! A renewed login often makes the old one invalid, so it has to find its way
+//! back even when a run is killed. For each lent file, the state keeps a copy
+//! of what was lent until the file has been returned.
 
-use std::os::unix::fs::PermissionsExt;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
 use crate::out::tell;
 use crate::project::Project;
+use crate::state::State;
 
 #[derive(Debug)]
 struct Lent {
+    /// The original.
     outside: PathBuf,
+    /// The copy that the agent uses.
     inside: PathBuf,
-    content: Vec<u8>,
+    /// The content as it was lent.
+    receipt: PathBuf,
 }
 
 /// Files that were copied in and may have to be copied back.
@@ -30,17 +39,55 @@ fn files_below(path: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn place(target: &Path, content: &[u8], permissions: std::fs::Permissions) -> Result<()> {
+/// Replaces a file in one step. A secret is never readable for others, not
+/// even for a moment.
+fn place(target: &Path, content: &[u8], mode: u32) -> Result<()> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let mut name = target.file_name().unwrap_or_default().to_owned();
     name.push(".greybox-new");
     let temporary = target.with_file_name(name);
-    std::fs::write(&temporary, content)?;
-    std::fs::set_permissions(&temporary, permissions)?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)
+        .with_context(|| format!("cannot create {}", temporary.display()))?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    file.set_permissions(std::fs::Permissions::from_mode(mode))?;
     std::fs::rename(&temporary, target)
         .with_context(|| format!("cannot replace {}", target.display()))
+}
+
+fn is_json(content: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(content).is_ok()
+}
+
+/// Whether the agent's version is a renewed login, and not a file that was cut
+/// off when the agent was stopped.
+fn is_renewal(lent: &[u8], now: &[u8]) -> bool {
+    now != lent && !now.trim_ascii().is_empty() && (is_json(now) || !is_json(lent))
+}
+
+impl Lent {
+    /// Copies a renewed login back, unless the original has changed as well.
+    fn give_back(&self) -> Result<()> {
+        let (Ok(lent), Ok(now)) = (std::fs::read(&self.receipt), std::fs::read(&self.inside))
+        else {
+            return Ok(());
+        };
+        if is_renewal(&lent, &now)
+            && std::fs::read(&self.outside).is_ok_and(|original| original == lent)
+        {
+            let mode = std::fs::metadata(&self.outside)?.permissions().mode();
+            place(&self.outside, &now, mode & 0o7777)?;
+        }
+        std::fs::remove_file(&self.receipt)?;
+        Ok(())
+    }
 }
 
 impl Logins {
@@ -48,64 +95,61 @@ impl Logins {
     ///
     /// # Errors
     /// When a file cannot be read or written.
-    pub fn lend(project: &Project, home: &Path, sandbox_home: &Path) -> Result<Self> {
-        let mut lent = Vec::new();
-        for path in project
-            .config
-            .run
-            .home
-            .iter()
-            .filter_map(|path| path.strip_prefix("~/"))
-        {
+    pub fn lend(project: &Project, home: &Path, state: &State) -> Result<Self> {
+        let mut all = Vec::new();
+        for path in project.config.run.home.iter().filter_map(|path| path.strip_prefix("~/")) {
             if !home.join(path).exists() {
                 tell(format_args!("run.home: ~/{path} does not exist, skipped"));
                 continue;
             }
-            for outside in files_below(&home.join(path))? {
-                let content = std::fs::read(&outside)
-                    .with_context(|| format!("cannot read {}", outside.display()))?;
+            for named in files_below(&home.join(path))? {
+                let relative = named.strip_prefix(home)?;
+                let lent = Lent {
+                    inside: state.home().join(relative),
+                    receipt: state.lent().join(relative),
+                    // A link stays a link; its target is what is renewed.
+                    outside: named
+                        .canonicalize()
+                        .with_context(|| format!("cannot open {}", named.display()))?,
+                };
+                // Left by a run that was killed.
+                lent.give_back()?;
+                let content = std::fs::read(&lent.outside)
+                    .with_context(|| format!("cannot read {}", named.display()))?;
                 if project.lexicon.find_real(&content).is_some() {
                     tell(format_args!(
                         "run.home: {} contains a real term, which the agent can read",
-                        outside.display()
+                        named.display()
                     ));
                 }
-                let inside = sandbox_home.join(outside.strip_prefix(home)?);
-                place(
-                    &inside,
-                    &content,
-                    std::fs::metadata(&outside)?.permissions(),
-                )?;
-                lent.push(Lent {
-                    outside,
-                    inside,
-                    content,
-                });
+                let mode = std::fs::metadata(&lent.outside)?.permissions().mode();
+                place(&lent.receipt, &content, 0o600)?;
+                place(&lent.inside, &content, mode & 0o7777)?;
+                all.push(lent);
             }
         }
-        Ok(Self(lent))
+        Ok(Self(all))
     }
 
-    /// Copies back what the agent renewed, unless the original has changed
-    /// too. Many services accept a renewed login only in its newest form.
+    /// Copies back what the agent renewed.
     ///
     /// # Errors
     /// When a file cannot be written.
     pub fn give_back(self) -> Result<()> {
-        for Lent {
-            outside,
-            inside,
-            content,
-        } in self.0
-        {
-            let Ok(renewed) = std::fs::read(&inside) else {
-                continue;
-            };
-            if renewed != content && std::fs::read(&outside).is_ok_and(|now| now == content) {
-                let mode = std::fs::metadata(&outside)?.permissions().mode();
-                place(&outside, &renewed, std::fs::Permissions::from_mode(mode))?;
-            }
+        self.0.iter().try_for_each(Lent::give_back)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_renewal;
+
+    #[test]
+    fn a_file_that_was_cut_off_is_no_renewal() {
+        assert!(is_renewal(b"{\"t\": 1}", b"{\"t\": 2}"));
+        assert!(is_renewal(b"old", b"new"));
+        for broken in [b"".as_slice(), b"\n", b"{\"t\": 1}", b"{\"t\""] {
+            assert!(!is_renewal(b"{\"t\": 1}", broken));
         }
-        Ok(())
     }
 }

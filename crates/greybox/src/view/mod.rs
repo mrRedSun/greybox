@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -24,15 +24,19 @@ use crate::project::Project;
 use crate::state::Journal;
 use crate::tree::Place;
 
-use document::{Body, Document, Stamp, overwrite};
+use document::{Body, Document, MOST_IN_MEMORY, Origin, Stamp, overwrite};
 use nodes::Nodes;
 
 pub use fuse::{mount, release_stale};
 
 /// How long the kernel may rely on what it knows. The real checkout can
-/// change from outside; the sandbox's own files cannot.
-const SHARED_LIFETIME: Duration = Duration::from_secs(1);
+/// change from outside, and an append that relies on an old size would damage a
+/// file. The sandbox's own files cannot change.
+const SHARED_LIFETIME: Duration = Duration::ZERO;
 const PRIVATE_LIFETIME: Duration = Duration::from_secs(30);
+
+/// How long a change may stay in memory while the file is open.
+const UNSAVED: Duration = Duration::from_secs(1);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -52,7 +56,11 @@ enum Site {
 /// What the view shows for a file of the checkout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shown {
-    Text(u64),
+    /// `locked` text has an alias of its own and would not translate back.
+    Text {
+        length: u64,
+        locked: bool,
+    },
     Direct,
     Hidden,
 }
@@ -60,9 +68,19 @@ enum Shown {
 /// The content of a file of the checkout, ready to be shown.
 #[derive(Debug)]
 enum Loaded {
-    Text(Vec<u8>),
+    Text { bytes: Vec<u8>, locked: bool },
     Direct,
     Hidden,
+}
+
+impl Loaded {
+    fn summary(&self) -> io::Result<Shown> {
+        Ok(match self {
+            Self::Text { bytes, locked } => Shown::Text { length: length(bytes)?, locked: *locked },
+            Self::Direct => Shown::Direct,
+            Self::Hidden => Shown::Hidden,
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -74,14 +92,8 @@ struct Listed {
 
 #[derive(Debug, Clone)]
 enum Handle {
-    Document {
-        inode: u64,
-        document: Arc<Mutex<Document>>,
-    },
-    File {
-        inode: u64,
-        file: Arc<File>,
-    },
+    Document { inode: u64, document: Arc<Mutex<Document>>, append: bool },
+    File { inode: u64, file: Arc<File> },
     Directory(Arc<Vec<Listed>>),
 }
 
@@ -122,6 +134,8 @@ pub struct View {
     facts: Mutex<HashMap<PathBuf, (Stamp, Shown)>>,
     /// Text that would not read back as written, because it has a real term.
     verbatim: Mutex<HashMap<PathBuf, (Stamp, String)>>,
+    /// Files that were shown as text. They stay text when they grow.
+    texts: Mutex<HashSet<PathBuf>>,
     documents: Mutex<Documents>,
     handles: Mutex<HashMap<u64, Handle>>,
     /// Real directories that the sandbox removed, but that still hold files
@@ -138,10 +152,7 @@ fn present(result: io::Result<Metadata>) -> io::Result<Option<Metadata>> {
     match result {
         Ok(metadata) => Ok(Some(metadata)),
         Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
+            if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) =>
         {
             Ok(None)
         }
@@ -164,6 +175,7 @@ impl View {
             nodes: Mutex::default(),
             facts: Mutex::default(),
             verbatim: Mutex::default(),
+            texts: Mutex::default(),
             documents: Mutex::default(),
             handles: Mutex::default(),
             removed: Mutex::default(),
@@ -176,10 +188,7 @@ impl View {
     }
 
     fn path_of(&self, inode: u64) -> io::Result<PathBuf> {
-        lock(&self.nodes)
-            .path(inode)
-            .map(Path::to_owned)
-            .ok_or_else(|| Errno::NOENT.into())
+        lock(&self.nodes).path(inode).map(Path::to_owned).ok_or_else(|| Errno::NOENT.into())
     }
 
     fn child(&self, parent: u64, name: &OsStr) -> io::Result<PathBuf> {
@@ -204,64 +213,72 @@ impl View {
 
     fn load(&self, path: &Path, file: &mut File) -> io::Result<(Stamp, Loaded)> {
         let stamp = Stamp::from(&file.metadata()?);
-        if let Some((known, text)) = lock(&self.verbatim).get(path)
-            && *known == stamp
-        {
-            return Ok((stamp, Loaded::Text(text.clone().into_bytes())));
+        let kept = lock(&self.verbatim).get(path).filter(|(known, _)| *known == stamp).cloned();
+        if let Some((_, text)) = kept {
+            return Ok((stamp, Loaded::Text { bytes: text.into_bytes(), locked: false }));
         }
         let lexicon = &self.project.lexicon;
-        let loaded = match inspect(file, lexicon, self.max_text())? {
+        let was_text = lock(&self.texts).contains(path);
+        let limit = if was_text { MOST_IN_MEMORY } else { self.max_text() };
+        let loaded = match inspect(file, lexicon, limit)? {
             Inspection::Text(real) => {
-                let shown = lexicon.disguise(&real).into_bytes();
-                if lexicon.find_real(&shown).is_some() {
+                let shown = lexicon.disguise(&real);
+                if lexicon.find_real(shown.as_bytes()).is_some() {
                     Loaded::Hidden
                 } else {
-                    Loaded::Text(shown)
+                    let locked = lexicon.restore(&shown) != real;
+                    if locked {
+                        self.journal.note(&format!(
+                            "{} contains an alias of its own, so the sandbox could only read it",
+                            path.display()
+                        ));
+                    }
+                    lock(&self.texts).insert(path.to_owned());
+                    Loaded::Text { bytes: shown.into_bytes(), locked }
                 }
             }
             Inspection::Plain => Loaded::Direct,
             Inspection::Telling => Loaded::Hidden,
         };
-        let shown = match &loaded {
-            Loaded::Text(bytes) => Shown::Text(length(bytes)?),
-            Loaded::Direct => Shown::Direct,
-            Loaded::Hidden => Shown::Hidden,
-        };
-        lock(&self.facts).insert(path.to_owned(), (stamp, shown));
+        lock(&self.facts).insert(path.to_owned(), (stamp, loaded.summary()?));
         Ok((stamp, loaded))
     }
 
     fn shown(&self, path: &Path, metadata: &Metadata) -> io::Result<Shown> {
         let stamp = Stamp::from(metadata);
-        if let Some((known, shown)) = lock(&self.facts).get(path)
-            && *known == stamp
-        {
-            return Ok(*shown);
+        let known = lock(&self.facts).get(path).filter(|(known, _)| *known == stamp).copied();
+        if let Some((_, shown)) = known {
+            return Ok(shown);
         }
-        let (_, loaded) = self.load(path, &mut open_with(&self.real(path), false)?)?;
-        Ok(match loaded {
-            Loaded::Text(bytes) => Shown::Text(length(&bytes)?),
-            Loaded::Direct => Shown::Direct,
-            Loaded::Hidden => Shown::Hidden,
-        })
+        self.load(path, &mut open_with(&self.real(path), false)?)?.1.summary()
+    }
+
+    /// Whether a file of the checkout can only be read, see [`Shown::Text`].
+    fn is_locked(&self, real: &Path) -> io::Result<bool> {
+        match present(std::fs::symlink_metadata(self.real(real)))? {
+            Some(metadata) if metadata.is_file() => {
+                Ok(matches!(self.shown(real, &metadata)?, Shown::Text { locked: true, .. }))
+            }
+            Some(_) | None => Ok(false),
+        }
     }
 
     /// Remembers what was just written to a file of the checkout.
     fn settle(&self, path: &Path, stamp: Stamp, shown: &[u8]) -> io::Result<()> {
         let lexicon = &self.project.lexicon;
-        let state = match classify(shown, self.max_text()) {
+        let state = match classify(shown, MOST_IN_MEMORY) {
             Content::Text(text) => {
                 let tells = lexicon.find_real(shown).is_some();
                 if tells || lexicon.disguise(&lexicon.restore(text)) != text {
                     if tells {
-                        self.journal
-                            .note(&format!("real term written to {}", path.display()));
+                        self.journal.note(&format!("real term written to {}", path.display()));
                     }
                     lock(&self.verbatim).insert(path.to_owned(), (stamp, text.to_owned()));
                 } else {
                     lock(&self.verbatim).remove(path);
                 }
-                Shown::Text(length(shown)?)
+                lock(&self.texts).insert(path.to_owned());
+                Shown::Text { length: length(shown)?, locked: false }
             }
             Content::Opaque => Shown::Direct,
         };
@@ -271,7 +288,7 @@ impl View {
     }
 
     fn translated_back<'a>(&self, shown: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
-        match classify(shown, self.max_text()) {
+        match classify(shown, MOST_IN_MEMORY) {
             Content::Text(text) => self.project.lexicon.restore(text).into_bytes().into(),
             Content::Opaque => shown.into(),
         }
@@ -286,11 +303,7 @@ impl View {
     }
 
     fn save(&self, inode: u64, document: &mut Document) -> io::Result<()> {
-        let Body::Memory {
-            bytes,
-            dirty_since: dirty_since @ Some(_),
-        } = &mut document.body
-        else {
+        let Body::Memory { bytes, dirty_since: dirty_since @ Some(_) } = &mut document.body else {
             return Ok(());
         };
         overwrite(&document.file, &self.translated_back(bytes))?;
@@ -340,8 +353,12 @@ impl View {
         let Some(metadata) = present(std::fs::symlink_metadata(self.real(&real)))? else {
             return Ok(None);
         };
-        if self.project.tree.place(&real, metadata.is_dir()) != Place::Shared {
-            return Ok(None);
+        match self.project.tree.place(&real, metadata.is_dir()) {
+            Place::Shared => {}
+            place @ (Place::Hidden | Place::Ignored) => {
+                self.project.tree.conceal(&real, place);
+                return Ok(None);
+            }
         }
         if metadata.is_file() {
             if self.stand_in(&real).is_some() {
@@ -362,15 +379,16 @@ impl View {
     fn destination(&self, path: &Path, is_directory: bool) -> io::Result<Site> {
         match self.real_path(path) {
             Some(real) => {
+                if self.stand_in(&real).is_some() {
+                    return Ok(Site::Replaced(real));
+                }
                 if self.project.tree.place(&real, is_directory) == Place::Shared
                     && !self.has_hidden_content(&real)?
                 {
                     return Ok(Site::Shared(real));
                 }
             }
-            None => self
-                .journal
-                .note(&format!("real term in the new name {}", path.display())),
+            None => self.journal.note(&format!("real term in the new name {}", path.display())),
         }
         let stored = self.private.join(path);
         if let Some(parent) = stored.parent() {
@@ -404,15 +422,12 @@ impl View {
                     Some(file) => std::fs::metadata(file)?.len(),
                     None => metadata.len(),
                 };
-                Attributes {
-                    size: extent,
-                    ..plain(SHARED_LIFETIME, metadata)
-                }
+                Attributes { size: extent, ..plain(SHARED_LIFETIME, metadata) }
             }
             Site::Shared(real) => {
                 let extent = if metadata.is_file() {
                     match self.shown(&real, &metadata)? {
-                        Shown::Text(bytes) => bytes,
+                        Shown::Text { length, .. } => length,
                         Shown::Direct | Shown::Hidden => metadata.len(),
                     }
                 } else if metadata.is_symlink() {
@@ -420,49 +435,49 @@ impl View {
                 } else {
                     metadata.len()
                 };
-                Attributes {
-                    size: extent,
-                    ..plain(SHARED_LIFETIME, metadata)
-                }
+                Attributes { size: extent, ..plain(SHARED_LIFETIME, metadata) }
             }
         })
     }
 
+    fn document(&self, inode: u64) -> Option<Arc<Mutex<Document>>> {
+        lock(&self.documents).get(&inode).map(|(_, document)| Arc::clone(document))
+    }
+
+    fn open_file(&self, inode: u64) -> Option<Arc<File>> {
+        lock(&self.handles).values().find_map(|handle| match handle {
+            Handle::File { inode: owner, file } if *owner == inode => Some(Arc::clone(file)),
+            Handle::File { .. } | Handle::Document { .. } | Handle::Directory(_) => None,
+        })
+    }
+
+    /// The real path of an inode that has an open document.
+    fn real_of(&self, inode: u64) -> Option<PathBuf> {
+        self.path_of(inode).ok().and_then(|path| self.real_path(&path))
+    }
+
     fn attributes(&self, inode: u64) -> io::Result<Attributes> {
-        let document = lock(&self.documents)
-            .get(&inode)
-            .map(|(_, document)| Arc::clone(document));
-        if let Some(document) = document {
+        if let Some(document) = self.document(inode) {
             let document = lock(&document);
-            let (size, modified) = document.extent()?;
             let metadata = document.file.metadata()?;
-            // An unchanged document may be out of date; the disk decides.
-            if document.is_dirty()
-                || document.stamp == Stamp::from(&metadata)
-                || metadata.nlink() == 0
-            {
-                return Ok(Attributes {
-                    metadata,
-                    size,
-                    modified,
-                    lifetime: SHARED_LIFETIME,
-                });
+            let on_disk = self
+                .real_of(inode)
+                .and_then(|real| std::fs::metadata(self.real(&real)).ok())
+                .map(|metadata| Stamp::from(&metadata));
+            let opened = Stamp::from(&metadata);
+            let current = on_disk.is_none_or(|disk| {
+                disk.is_same_file(&opened)
+                    && (matches!(document.body, Body::Direct) || document.stamp == disk)
+            });
+            if document.is_dirty() || current {
+                let (size, modified) = document.extent()?;
+                return Ok(Attributes { metadata, size, modified, lifetime: SHARED_LIFETIME });
             }
         }
         match self.path_of(inode) {
             Ok(path) => self.attributes_at(&path),
             Err(error) => {
-                let open = lock(&self.handles)
-                    .values()
-                    .find_map(|handle| match handle {
-                        Handle::File { inode: owner, file } if *owner == inode => {
-                            Some(Arc::clone(file))
-                        }
-                        Handle::File { .. } | Handle::Document { .. } | Handle::Directory(_) => {
-                            None
-                        }
-                    });
-                let metadata = open.ok_or(error)?.metadata()?;
+                let metadata = self.open_file(inode).ok_or(error)?.metadata()?;
                 Ok(Attributes {
                     size: metadata.len(),
                     metadata,
@@ -481,6 +496,10 @@ impl View {
             let path = self.path_of(inode)?;
             let (site, metadata) = self.existing(&path)?;
             let file = self.on_disk(&site)?;
+            if changes.times.is_some() {
+                self.save_open(inode)?;
+            }
+            let before = Stamp::from(&std::fs::symlink_metadata(&file)?);
             if changes.owner != (None, None) {
                 std::os::unix::fs::lchown(&file, changes.owner.0, changes.owner.1)?;
             }
@@ -490,63 +509,54 @@ impl View {
                 std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode))?;
             }
             if let Some(times) = &changes.times {
-                self.save_open(inode)?;
                 rustix::fs::utimensat(CWD, &file, times, AtFlags::SYMLINK_NOFOLLOW)?;
             }
-            self.restamp(inode, &site)?;
+            self.restamp(inode, &site, before)?;
         }
         self.attributes(inode)
     }
 
     /// Notes that only attributes changed, so that known content stays valid.
-    fn restamp(&self, inode: u64, site: &Site) -> io::Result<()> {
+    fn restamp(&self, inode: u64, site: &Site, before: Stamp) -> io::Result<()> {
         let Site::Shared(real) = site else {
             return Ok(());
         };
-        let stamp = Stamp::from(&std::fs::symlink_metadata(self.real(real))?);
-        if let Some((known, _)) = lock(&self.verbatim).get_mut(real) {
-            *known = stamp;
+        let now = Stamp::from(&std::fs::symlink_metadata(self.real(real))?);
+        // Only what was up to date before is up to date now.
+        if let Some((known, _)) = lock(&self.verbatim).get_mut(real)
+            && *known == before
+        {
+            *known = now;
         }
-        let document = lock(&self.documents)
-            .get(&inode)
-            .map(|(_, document)| Arc::clone(document));
-        if let Some(document) = document {
-            lock(&document).stamp = stamp;
+        if let Some(document) = self.document(inode) {
+            let mut document = lock(&document);
+            if document.stamp == before {
+                document.stamp = now;
+            }
         }
         Ok(())
     }
 
     fn resize(&self, inode: u64, size: u64) -> io::Result<()> {
-        let open = lock(&self.handles)
-            .values()
-            .find_map(|handle| match handle {
-                Handle::File { inode: owner, file } if *owner == inode => Some(Arc::clone(file)),
-                Handle::File { .. } | Handle::Document { .. } | Handle::Directory(_) => None,
-            });
-        let path = match (self.path_of(inode), open) {
+        // An open document is saved when it is closed, or after a moment, so
+        // that a program that rewrites a file does not leave it empty.
+        if let Some(document) = self.document(inode) {
+            let mut document = lock(&document);
+            self.freshen(inode, &mut document)?;
+            return document.resize(size);
+        }
+        let path = match (self.path_of(inode), self.open_file(inode)) {
             (Ok(path), _) => path,
             (Err(_), Some(file)) => return file.set_len(size),
-            (Err(error), None) => {
-                let document = lock(&self.documents)
-                    .get(&inode)
-                    .map(|(_, document)| Arc::clone(document));
-                let document = document.ok_or(error)?;
-                return lock(&document).resize(size);
-            }
+            (Err(error), None) => return Err(error),
         };
         match self.existing(&path)?.0 {
             Site::Private(stored) => OpenOptions::new().write(true).open(stored)?.set_len(size),
             Site::Replaced(_) => Err(Errno::ACCESS.into()),
             Site::Shared(real) => {
                 let document = self.open_document(inode, &real, true)?;
-                let result = {
-                    let mut document = lock(&document);
-                    document
-                        .resize(size)
-                        .and_then(|()| self.save(inode, &mut document))
-                };
-                self.close_document(inode)?;
-                result
+                let resized = lock(&document).resize(size);
+                resized.and(self.close_document(inode))
             }
         }
     }
@@ -560,30 +570,44 @@ impl View {
     }
 
     fn handle(&self, number: u64) -> io::Result<Handle> {
-        lock(&self.handles)
-            .get(&number)
-            .cloned()
-            .ok_or_else(|| Errno::BADF.into())
+        lock(&self.handles).get(&number).cloned().ok_or_else(|| Errno::BADF.into())
     }
 
-    fn document_from(&self, real: &Path, mut file: File, writable: bool) -> io::Result<Document> {
+    fn document_from(
+        &self,
+        real: &Path,
+        mut file: File,
+        writable: bool,
+        origin: Origin,
+    ) -> io::Result<Document> {
         let (stamp, loaded) = self.load(real, &mut file)?;
         let body = match loaded {
-            Loaded::Text(bytes) => Body::Memory {
-                bytes,
-                dirty_since: None,
-            },
+            Loaded::Text { locked: true, .. } if writable => return Err(Errno::ACCESS.into()),
+            Loaded::Text { bytes, .. } => Body::Memory { bytes, dirty_since: None },
             Loaded::Direct => Body::Direct,
             Loaded::Hidden => return Err(Errno::NOENT.into()),
         };
-        let max_text = usize::try_from(self.max_text()).map_err(io::Error::other)?;
-        Ok(Document {
-            file,
-            writable,
-            body,
-            stamp,
-            max_text,
-        })
+        Ok(Document { file, writable, body, origin, stamp })
+    }
+
+    /// Reads an unchanged document again if the file has changed on disk, so
+    /// that a change from outside is not overwritten with older content.
+    fn freshen(&self, inode: u64, document: &mut Document) -> io::Result<()> {
+        if document.is_dirty() || matches!(document.body, Body::Direct) {
+            return Ok(());
+        }
+        let Some(real) = self.real_of(inode) else {
+            return Ok(());
+        };
+        let Some(metadata) = present(std::fs::metadata(self.real(&real)))? else {
+            return Ok(());
+        };
+        if Stamp::from(&metadata) != document.stamp {
+            let writable = document.writable;
+            let file = open_with(&self.real(&real), writable)?;
+            *document = self.document_from(&real, file, writable, Origin::Text)?;
+        }
+        Ok(())
     }
 
     fn open_document(
@@ -595,51 +619,123 @@ impl View {
         let mut documents = lock(&self.documents);
         if let Some((count, shared)) = documents.get_mut(&inode) {
             let mut document = lock(shared);
-            let current = Stamp::from(&std::fs::metadata(self.real(real))?);
-            let stale = !document.is_dirty() && document.stamp != current;
-            if stale || (writable && !document.writable) {
-                let writable = writable || document.writable;
-                let file = open_with(&self.real(real), writable)?;
-                if stale {
-                    *document = self.document_from(real, file, writable)?;
-                } else {
-                    document.file = file;
-                    document.writable = true;
+            self.freshen(inode, &mut document)?;
+            if writable && !document.writable {
+                if self.is_locked(real)? {
+                    return Err(Errno::ACCESS.into());
                 }
+                document.file = open_with(&self.real(real), true)?;
+                document.writable = true;
             }
             drop(document);
             *count += 1;
             return Ok(Arc::clone(shared));
         }
         let file = open_with(&self.real(real), writable)?;
-        let document = Arc::new(Mutex::new(self.document_from(real, file, writable)?));
+        let document = self.document_from(real, file, writable, Origin::Text)?;
+        let document = Arc::new(Mutex::new(document));
         documents.insert(inode, (1, Arc::clone(&document)));
         Ok(document)
     }
 
     fn close_document(&self, inode: u64) -> io::Result<()> {
-        let document = {
-            let mut documents = lock(&self.documents);
-            let Some((count, document)) = documents.get_mut(&inode) else {
-                return Ok(());
-            };
-            let document = Arc::clone(document);
-            *count -= 1;
-            if *count == 0 {
-                self.save(inode, &mut lock(&document))?;
-                documents.remove(&inode);
-                return Ok(());
-            }
-            document
+        let mut documents = lock(&self.documents);
+        let Some((count, document)) = documents.get_mut(&inode) else {
+            return Ok(());
         };
-        self.save(inode, &mut lock(&document))
+        *count -= 1;
+        if *count > 0 {
+            let document = Arc::clone(document);
+            drop(documents);
+            return self.save(inode, &mut lock(&document));
+        }
+        // Saved before anyone can open the file again and read it from disk.
+        // If that fails, the old content on disk is worth more than a later
+        // attempt, which could overwrite what the user has repaired.
+        let result = self.save(inode, &mut lock(document));
+        documents.remove(&inode);
+        if let Err(error) = &result {
+            let path = self.real_of(inode).unwrap_or_default();
+            self.journal.note(&format!("{} could not be saved: {error}", path.display()));
+        }
+        result
     }
 
     fn save_open(&self, inode: u64) -> io::Result<()> {
-        let document = lock(&self.documents)
-            .get(&inode)
-            .map(|(_, document)| Arc::clone(document));
-        document.map_or(Ok(()), |document| self.save(inode, &mut lock(&document)))
+        self.document(inode).map_or(Ok(()), |document| self.save(inode, &mut lock(&document)))
+    }
+
+    fn write(&self, handle: &Handle, offset: u64, data: &[u8], cached: bool) -> io::Result<()> {
+        match handle {
+            Handle::Document { inode, document, append } => {
+                let mut document = lock(document);
+                self.freshen(*inode, &mut document)?;
+                let offset = if *append && !cached { document.end()? } else { offset };
+                document.write(offset, data)
+            }
+            Handle::File { file, .. } => {
+                std::os::unix::fs::FileExt::write_all_at(&**file, data, offset)
+            }
+            Handle::Directory(_) => Err(io::ErrorKind::IsADirectory.into()),
+        }
+    }
+
+    /// Saves changes that have been waiting for a while.
+    fn save_waiting(&self) {
+        let open: Vec<_> = lock(&self.documents)
+            .iter()
+            .map(|(inode, (_, document))| (*inode, Arc::clone(document)))
+            .collect();
+        for (inode, document) in open {
+            let mut document = lock(&document);
+            if document.unsaved_for() >= UNSAVED {
+                // A failure is reported when the program closes the file.
+                self.save(inode, &mut document).unwrap_or_default();
+            }
+        }
+    }
+
+    /// Gives open files a new home after a rename between the checkout and
+    /// the private storage.
+    fn rehouse(&self, path: &Path) -> io::Result<()> {
+        let Some(inode) = self.known_inode(path) else {
+            return Ok(());
+        };
+        let open: Vec<u64> = lock(&self.handles)
+            .iter()
+            .filter(|(_, handle)| match handle {
+                Handle::Document { inode: owner, .. } | Handle::File { inode: owner, .. } => {
+                    *owner == inode
+                }
+                Handle::Directory(_) => false,
+            })
+            .map(|(number, _)| *number)
+            .collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        lock(&self.documents).remove(&inode);
+        let site = self.existing(path)?.0;
+        for number in open {
+            let handle = match &site {
+                Site::Shared(real) => {
+                    let document = self
+                        .open_document(inode, real, true)
+                        .or_else(|_| self.open_document(inode, real, false))?;
+                    Handle::Document { inode, document, append: false }
+                }
+                Site::Private(stored) | Site::Replaced(stored) => {
+                    let file = open_with(stored, true).or_else(|_| open_with(stored, false))?;
+                    Handle::File { inode, file: Arc::new(file) }
+                }
+            };
+            lock(&self.handles).insert(number, handle);
+        }
+        Ok(())
+    }
+
+    fn known_inode(&self, path: &Path) -> Option<u64> {
+        lock(&self.nodes).inode(path)
     }
 
     /// Saves everything that is still open, before the view ends.
@@ -647,18 +743,17 @@ impl View {
         let open: Vec<u64> = lock(&self.documents).keys().copied().collect();
         for inode in open {
             if let Err(error) = self.save_open(inode) {
-                self.journal
-                    .note(&format!("an open file could not be saved: {error}"));
+                self.journal.note(&format!("an open file could not be saved: {error}"));
             }
         }
     }
 
-    fn open(&self, inode: u64, writable: bool) -> io::Result<(u64, bool)> {
+    fn open(&self, inode: u64, writable: bool, append: bool) -> io::Result<(u64, bool)> {
         let path = self.path_of(inode)?;
         Ok(match self.existing(&path)?.0 {
             Site::Shared(real) => {
                 let document = self.open_document(inode, &real, writable)?;
-                (self.remember(Handle::Document { inode, document }), false)
+                (self.remember(Handle::Document { inode, document, append }), false)
             }
             Site::Replaced(real) => {
                 let file = self.stand_in(&real).ok_or(Errno::NOENT)?;
@@ -681,7 +776,7 @@ impl View {
         })
     }
 
-    fn create(&self, path: &Path, mode: u32) -> io::Result<(u64, u64)> {
+    fn create(&self, path: &Path, mode: u32, append: bool) -> io::Result<(u64, u64)> {
         let mut options = OpenOptions::new();
         options.read(true).write(true).mode(mode);
         match self.destination(path, false)? {
@@ -689,24 +784,19 @@ impl View {
                 let file = options.create_new(true).open(self.real(&real))?;
                 file.set_permissions(std::fs::Permissions::from_mode(mode))?;
                 self.project.tree.pin(&real);
-                let document = Arc::new(Mutex::new(self.document_from(&real, file, true)?));
-                let inode = lock(&self.nodes).refer(path);
+                let document =
+                    Arc::new(Mutex::new(self.document_from(&real, file, true, Origin::New)?));
+                let inode = lock(&self.nodes).renew(path);
                 lock(&self.documents).insert(inode, (1, Arc::clone(&document)));
-                Ok((inode, self.remember(Handle::Document { inode, document })))
+                Ok((inode, self.remember(Handle::Document { inode, document, append })))
             }
             Site::Private(stored) => {
                 let file = options.create(true).truncate(false).open(&stored)?;
                 file.set_permissions(std::fs::Permissions::from_mode(mode))?;
-                let inode = lock(&self.nodes).refer(path);
-                Ok((
-                    inode,
-                    self.remember(Handle::File {
-                        inode,
-                        file: Arc::new(file),
-                    }),
-                ))
+                let inode = lock(&self.nodes).renew(path);
+                Ok((inode, self.remember(Handle::File { inode, file: Arc::new(file) })))
             }
-            Site::Replaced(_) => Err(Errno::EXIST.into()),
+            Site::Replaced(_) => Err(Errno::ACCESS.into()),
         }
     }
 
@@ -838,10 +928,8 @@ impl View {
     fn make_link(&self, path: &Path, target: &Path) -> io::Result<()> {
         match self.destination(path, false)? {
             Site::Shared(real) => {
-                let target = self
-                    .location
-                    .real_target(&self.project.lexicon, target)
-                    .ok_or(Errno::INVAL)?;
+                let target =
+                    self.location.real_target(&self.project.lexicon, target).ok_or(Errno::INVAL)?;
                 std::os::unix::fs::symlink(target, self.real(&real))?;
                 self.project.tree.pin(&real);
                 Ok(())
@@ -870,10 +958,16 @@ impl View {
             return Err(Errno::EXIST.into());
         }
         let is_directory = metadata.is_dir();
-        if let Some(inode) = lock(&self.nodes).inode(from) {
+        if let Some(inode) = self.known_inode(from) {
             self.save_open(inode)?;
         }
-        match (&source, &self.destination(to, is_directory)?) {
+        let target = self.destination(to, is_directory)?;
+        if let Site::Shared(real) = &target
+            && self.is_locked(real)?
+        {
+            return Err(Errno::ACCESS.into());
+        }
+        match (&source, &target) {
             (Site::Shared(old), Site::Shared(new)) => {
                 rustix::fs::renameat_with(
                     CWD,
@@ -882,7 +976,7 @@ impl View {
                     self.real(new),
                     RenameFlags::empty(),
                 )?;
-                self.project.tree.pin(new);
+                self.project.tree.renamed(old, new);
                 self.move_knowledge(old, new);
                 if is_directory {
                     self.move_private(from, to)?;
@@ -900,7 +994,7 @@ impl View {
             (Site::Shared(old), Site::Private(new)) => {
                 let mut file = open_with(&self.real(old), false)?;
                 match self.load(old, &mut file)?.1 {
-                    Loaded::Text(shown) => std::fs::write(new, shown)?,
+                    Loaded::Text { bytes, .. } => std::fs::write(new, bytes)?,
                     Loaded::Direct => {
                         std::fs::copy(self.real(old), new)?;
                     }
@@ -913,7 +1007,11 @@ impl View {
             (Site::Replaced(_), _) | (_, Site::Replaced(_)) => return Err(Errno::ACCESS.into()),
         }
         lock(&self.nodes).rename(from, to, is_directory);
-        Ok(())
+        let moved_house = matches!(
+            (&source, &target),
+            (Site::Private(_), Site::Shared(_)) | (Site::Shared(_), Site::Private(_))
+        );
+        if moved_house { self.rehouse(to) } else { Ok(()) }
     }
 
     /// Puts content in place in one step, as the sandbox asked for.
@@ -937,14 +1035,28 @@ impl View {
         self.settle(real, Stamp::from(&std::fs::metadata(&target)?), shown)
     }
 
+    /// Follows a rename in the checkout, of a file or a whole directory.
     fn move_knowledge(&self, old: &Path, new: &Path) {
-        lock(&self.facts).remove(old);
-        let kept = lock(&self.verbatim).remove(old);
-        if let Some((_, text)) = kept
-            && let Ok(metadata) = std::fs::metadata(self.real(new))
-        {
-            lock(&self.verbatim).insert(new.to_owned(), (Stamp::from(&metadata), text));
+        let moved = |path: &Path| {
+            path.strip_prefix(old).ok().map(|rest| {
+                if rest.as_os_str().is_empty() { new.to_owned() } else { new.join(rest) }
+            })
+        };
+        lock(&self.facts).retain(|path, _| moved(path).is_none());
+        let mut verbatim = lock(&self.verbatim);
+        let kept: Vec<_> = verbatim.extract_if(|path, _| path.starts_with(old)).collect();
+        for (path, (_, text)) in kept {
+            if let Some(path) = moved(&path)
+                && let Ok(metadata) = std::fs::metadata(self.real(&path))
+            {
+                verbatim.insert(path, (Stamp::from(&metadata), text));
+            }
         }
+        drop(verbatim);
+        let mut texts = lock(&self.texts);
+        let kept: Vec<_> = texts.extract_if(|path| path.starts_with(old)).collect();
+        texts.extend(kept.iter().filter_map(|path| moved(path)));
+        drop(texts);
         self.rules_changed(old);
         self.rules_changed(new);
     }

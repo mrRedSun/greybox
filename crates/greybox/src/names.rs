@@ -60,10 +60,7 @@ impl Location {
             Ok(inside) => self.shown.join(lexicon.disguise(inside.to_str()?)),
             Err(_) => PathBuf::from(lexicon.disguise(target.to_str()?)),
         };
-        lexicon
-            .find_real(shown.as_os_str().as_encoded_bytes())
-            .is_none()
-            .then_some(shown)
+        lexicon.find_real(shown.as_os_str().as_encoded_bytes()).is_none().then_some(shown)
     }
 
     /// Translates a link target from the sandbox.
@@ -84,29 +81,19 @@ mod tests {
     use super::{Location, real_path};
 
     fn lexicon() -> Lexicon {
-        Lexicon::compile(&[TermSpec {
-            real: "Dyson".into(),
-            alias: "Myson".into(),
-            exact: false,
-        }])
-        .unwrap()
+        Lexicon::compile(&[TermSpec { real: "Dyson".into(), alias: "Myson".into(), exact: false }])
+            .unwrap()
     }
 
     #[test]
     fn a_name_with_a_real_term_has_no_real_form() {
-        assert_eq!(
-            real_path(&lexicon(), Path::new("a/myson.c")).unwrap(),
-            Path::new("a/dyson.c")
-        );
+        assert_eq!(real_path(&lexicon(), Path::new("a/myson.c")).unwrap(), Path::new("a/dyson.c"));
         assert_eq!(real_path(&lexicon(), Path::new("a/dyson.c")), None);
     }
 
     #[test]
     fn the_location_is_translated_both_ways() {
-        let location = Location {
-            real: "/home/me/dyson".into(),
-            shown: "/work/myson".into(),
-        };
+        let location = Location { real: "/home/me/dyson".into(), shown: "/work/myson".into() };
         let real = "fix /home/me/dyson/src/Dyson.c";
         let shown = "fix /work/myson/src/Myson.c";
         assert_eq!(location.disguise(&lexicon(), real), shown);

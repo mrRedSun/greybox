@@ -22,10 +22,7 @@ pub struct Nodes {
 
 impl Default for Nodes {
     fn default() -> Self {
-        let root = Node {
-            path: Some(PathBuf::new()),
-            lookups: 1,
-        };
+        let root = Node { path: Some(PathBuf::new()), lookups: 1 };
         Self {
             by_inode: HashMap::from([(ROOT, root)]),
             by_path: HashMap::from([(PathBuf::new(), ROOT)]),
@@ -36,9 +33,7 @@ impl Default for Nodes {
 
 impl Nodes {
     pub fn path(&self, inode: u64) -> Option<&Path> {
-        self.by_inode
-            .get(&inode)
-            .and_then(|node| node.path.as_deref())
+        self.by_inode.get(&inode).and_then(|node| node.path.as_deref())
     }
 
     pub fn inode(&self, path: &Path) -> Option<u64> {
@@ -56,13 +51,7 @@ impl Nodes {
         let inode = self.next;
         self.next += 1;
         self.by_path.insert(path.to_owned(), inode);
-        self.by_inode.insert(
-            inode,
-            Node {
-                path: Some(path.to_owned()),
-                lookups: 1,
-            },
-        );
+        self.by_inode.insert(inode, Node { path: Some(path.to_owned()), lookups: 1 });
         inode
     }
 
@@ -89,15 +78,17 @@ impl Nodes {
         }
     }
 
+    /// Starts a new inode for a path whose file was replaced from outside.
+    pub fn renew(&mut self, path: &Path) -> u64 {
+        self.detach(path);
+        self.refer(path)
+    }
+
     /// Follows a rename, for a directory with everything below it.
     pub fn rename(&mut self, from: &Path, to: &Path, is_directory: bool) {
         self.detach(to);
         let moved: Vec<PathBuf> = if is_directory {
-            self.by_path
-                .keys()
-                .filter(|path| path.starts_with(from))
-                .cloned()
-                .collect()
+            self.by_path.keys().filter(|path| path.starts_with(from)).cloned().collect()
         } else {
             vec![from.to_owned()]
         };
@@ -105,11 +96,7 @@ impl Nodes {
             let Ok(rest) = old.strip_prefix(from) else {
                 continue;
             };
-            let new = if rest.as_os_str().is_empty() {
-                to.to_owned()
-            } else {
-                to.join(rest)
-            };
+            let new = if rest.as_os_str().is_empty() { to.to_owned() } else { to.join(rest) };
             if let Some(inode) = self.by_path.remove(&old) {
                 self.by_path.insert(new.clone(), inode);
                 if let Some(node) = self.by_inode.get_mut(&inode) {

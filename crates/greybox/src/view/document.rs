@@ -14,6 +14,12 @@ pub struct Stamp {
     changed: (i64, i64),
 }
 
+impl Stamp {
+    pub fn is_same_file(&self, other: &Self) -> bool {
+        self.file == other.file
+    }
+}
+
 impl From<&Metadata> for Stamp {
     fn from(metadata: &Metadata) -> Self {
         Self {
@@ -32,11 +38,20 @@ pub enum Body {
     Memory {
         /// The content the sandbox sees.
         bytes: Vec<u8>,
-        /// When the sandbox last changed it, until it is written back.
+        /// When the sandbox first changed it since it was last written back.
         dirty_since: Option<SystemTime>,
     },
     /// Read and written directly, without translation.
     Direct,
+}
+
+/// Whether a text may grow without limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// It was text on disk, so it has to be translated back, whatever its size.
+    Text,
+    /// The sandbox made it. Above the limit it is written without translation.
+    New,
 }
 
 /// One open file, shared by all of its handles.
@@ -45,11 +60,13 @@ pub struct Document {
     pub file: File,
     pub writable: bool,
     pub body: Body,
+    pub origin: Origin,
     /// The version on disk that `body` was read from or written to.
     pub stamp: Stamp,
-    /// Largest text that is held in memory.
-    pub max_text: usize,
 }
+
+/// Largest content that is held in memory.
+pub const MOST_IN_MEMORY: u64 = 64 * 1024 * 1024;
 
 fn position(offset: u64) -> io::Result<usize> {
     usize::try_from(offset).map_err(io::Error::other)
@@ -57,22 +74,23 @@ fn position(offset: u64) -> io::Result<usize> {
 
 impl Document {
     pub fn is_dirty(&self) -> bool {
-        matches!(
-            self.body,
-            Body::Memory {
-                dirty_since: Some(_),
-                ..
-            }
-        )
+        matches!(self.body, Body::Memory { dirty_since: Some(_), .. })
+    }
+
+    /// How long the oldest unsaved change has been waiting.
+    pub fn unsaved_for(&self) -> std::time::Duration {
+        match &self.body {
+            Body::Memory { dirty_since: Some(since), .. } => since.elapsed().unwrap_or_default(),
+            Body::Memory { dirty_since: None, .. } | Body::Direct => std::time::Duration::ZERO,
+        }
     }
 
     /// The size and, for unsaved content, the time of its last change.
     pub fn extent(&self) -> io::Result<(u64, Option<SystemTime>)> {
         match &self.body {
-            Body::Memory { bytes, dirty_since } => Ok((
-                u64::try_from(bytes.len()).map_err(io::Error::other)?,
-                *dirty_since,
-            )),
+            Body::Memory { bytes, dirty_since } => {
+                Ok((u64::try_from(bytes.len()).map_err(io::Error::other)?, *dirty_since))
+            }
             Body::Direct => Ok((self.file.metadata()?.len(), None)),
         }
     }
@@ -91,9 +109,7 @@ impl Document {
     pub fn write(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
         let start = position(offset)?;
         let end = start.saturating_add(data.len());
-        if end > self.max_text {
-            self.release_memory()?;
-        }
+        self.make_room(end)?;
         match &mut self.body {
             Body::Memory { bytes, dirty_since } => {
                 if bytes.len() < end {
@@ -102,7 +118,7 @@ impl Document {
                 if let Some(target) = bytes.get_mut(start..end) {
                     target.copy_from_slice(data);
                 }
-                *dirty_since = Some(SystemTime::now());
+                dirty_since.get_or_insert_with(SystemTime::now);
                 Ok(())
             }
             Body::Direct => self.file.write_all_at(data, offset),
@@ -111,27 +127,34 @@ impl Document {
 
     pub fn resize(&mut self, size: u64) -> io::Result<()> {
         let length = position(size)?;
-        if length > self.max_text {
-            self.release_memory()?;
-        } else if length == 0 {
-            self.body = Body::Memory {
-                bytes: Vec::new(),
-                dirty_since: None,
-            };
+        self.make_room(length)?;
+        if length == 0 && matches!(self.body, Body::Direct) {
+            self.body = Body::Memory { bytes: Vec::new(), dirty_since: None };
         }
         match &mut self.body {
             Body::Memory { bytes, dirty_since } => {
                 bytes.resize(length, 0);
-                *dirty_since = Some(SystemTime::now());
+                dirty_since.get_or_insert_with(SystemTime::now);
                 Ok(())
             }
             Body::Direct => self.file.set_len(size),
         }
     }
 
-    /// Too large for text: from now on the file on disk is the content.
-    fn release_memory(&mut self) -> io::Result<()> {
+    /// Where an append goes.
+    pub fn end(&self) -> io::Result<u64> {
+        Ok(self.extent()?.0)
+    }
+
+    /// Continues on disk when the content becomes too large for memory.
+    fn make_room(&mut self, length: usize) -> io::Result<()> {
+        if length <= position(MOST_IN_MEMORY)? {
+            return Ok(());
+        }
         if let Body::Memory { bytes, .. } = &self.body {
+            if self.origin == Origin::Text {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
             overwrite(&self.file, bytes)?;
             self.body = Body::Direct;
         }
@@ -141,6 +164,18 @@ impl Document {
 
 /// Replaces the content of a file and keeps the file itself.
 pub fn overwrite(file: &File, bytes: &[u8]) -> io::Result<()> {
+    use rustix::fs::FallocateFlags;
+    use rustix::io::Errno;
+
+    // A full disk has to show before the first old byte is overwritten.
+    if !bytes.is_empty() {
+        let length = u64::try_from(bytes.len()).map_err(io::Error::other)?;
+        match rustix::fs::fallocate(file, FallocateFlags::KEEP_SIZE, 0, length) {
+            // Not every file system can reserve space.
+            Ok(()) | Err(Errno::OPNOTSUPP | Errno::NOSYS) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     file.write_all_at(bytes, 0)?;
     file.set_len(u64::try_from(bytes.len()).map_err(io::Error::other)?)
 }

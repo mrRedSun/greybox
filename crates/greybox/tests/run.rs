@@ -35,10 +35,7 @@ fn the_task_goes_in_translated_and_the_report_comes_back_restored() {
         &sample,
         "test \"$(cat README.md | head -1)\" = '# Dyson' && echo 'For Dyson: done in '$PWD",
     ));
-    assert_eq!(
-        shown,
-        format!("For Dyson: done in {}\n", sample.root().display())
-    );
+    assert_eq!(shown, format!("For Dyson: done in {}\n", sample.root().display()));
 
     let piped = output(sandboxed(&sample, "cat; cat >&2 README.md").write_stdin("dyson\nin"));
     assert_eq!(piped, "dyson\nin");
@@ -98,6 +95,34 @@ fn a_renewed_login_is_given_back() {
 }
 
 #[test]
+fn a_login_survives_links_and_interruptions() {
+    let sample = Sample::new();
+    let home = home(&sample);
+    write(&home, "dotfiles/login.json", "{\"t\": 1}");
+    std::os::unix::fs::symlink("../dotfiles/login.json", home.join(".agent/login")).unwrap();
+    sample.configure("[run]\nhome = [\"~/.agent/login\"]\n");
+    let run = |script: &str| {
+        let mut command = sample.greybox(&["run", "--", "sh", "-c", script]);
+        command.env("HOME", &home).assert().success();
+    };
+    let login = || std::fs::read_to_string(home.join("dotfiles/login.json")).unwrap();
+
+    run(": > ~/.agent/login");
+    assert_eq!(login(), "{\"t\": 1}");
+    run("echo '{\"t\": 2}' > ~/.agent/login");
+    assert_eq!(login(), "{\"t\": 2}\n");
+    assert!(home.join(".agent/login").is_symlink());
+
+    // What a killed run leaves: a renewed login and the record of the old one.
+    let state = std::fs::read_dir(sample.directory.path().join("state")).unwrap();
+    let state = state.flatten().next().unwrap().path();
+    write(&state, "home/.agent/login", "{\"t\": 3}");
+    write(&state, "lent/.agent/login", "{\"t\": 2}\n");
+    run("grep 3 ~/.agent/login");
+    assert_eq!(login(), "{\"t\": 3}");
+}
+
+#[test]
 fn toolchains_and_links_do_not_tell_names() {
     let sample = Sample::new();
     let home = home(&sample);
@@ -132,10 +157,7 @@ fn stopping_ends_the_agent_and_unmounts() {
         assert!(begin.elapsed() < Duration::from_secs(20));
         std::thread::sleep(Duration::from_millis(20));
     }
-    Command::new("kill")
-        .arg(process.id().to_string())
-        .status()
-        .unwrap();
+    Command::new("kill").arg(process.id().to_string()).status().unwrap();
     assert!(!process.wait().unwrap().success());
     assert!(begin.elapsed() < Duration::from_secs(20));
     assert!(!mounts().contains(sample.directory.path().to_str().unwrap()));

@@ -18,12 +18,7 @@ const CLAUDE_LINK: &str = ".claude/skills/greybox";
 const CLAUDE_TARGET: &str = "../../.agents/skills/greybox";
 
 fn git_line(directory: &Path, arguments: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(directory)
-        .args(arguments)
-        .output()
-        .ok()?;
+    let output = Command::new("git").arg("-C").arg(directory).args(arguments).output().ok()?;
     let line = String::from_utf8(output.stdout).ok()?.trim().to_owned();
     (output.status.success() && !line.is_empty()).then_some(line)
 }
@@ -32,10 +27,7 @@ fn git_line(directory: &Path, arguments: &[&str]) -> Option<String> {
 /// name in the address of its remote.
 fn suggestions(root: &Path) -> BTreeSet<String> {
     let remote = git_line(root, &["remote", "get-url", "origin"]).unwrap_or_default();
-    let address = remote
-        .trim_end_matches('/')
-        .trim_end_matches(".git")
-        .to_owned();
+    let address = remote.trim_end_matches('/').trim_end_matches(".git").to_owned();
     let from_remote = address.rsplit(['/', ':']).take(2).map(str::to_owned);
     root.file_name()
         .and_then(|name| name.to_str())
@@ -102,22 +94,15 @@ pub fn init(start: &Path) -> Result<()> {
         .map_or_else(|| start.canonicalize(), |top| Ok(PathBuf::from(top)))?;
     let mut suggested = String::new();
     for name in suggestions(&root) {
-        write!(
-            suggested,
-            "#\n# Found: {name:?}. Use the distinctive part of it as a term.\n"
-        )?;
+        write!(suggested, "#\n# Found: {name:?}. Use the distinctive part of it as a term.\n")?;
     }
-    if write_new(
-        &root.join(CONFIG_FILE),
-        &CONFIG_TEMPLATE.replace("{suggestions}\n", &suggested),
-    )? {
+    if write_new(&root.join(CONFIG_FILE), &CONFIG_TEMPLATE.replace("{suggestions}\n", &suggested))?
+    {
         say(format_args!("Created {CONFIG_FILE}"));
     } else {
         say(format_args!("Kept the existing {CONFIG_FILE}"));
     }
     install_skill(&root)?;
-    say(format_args!(
-        "\nNext: add your [[terms]] to {CONFIG_FILE}, then run `greybox check`."
-    ));
+    say(format_args!("\nNext: add your [[terms]] to {CONFIG_FILE}, then run `greybox check`."));
     Ok(())
 }

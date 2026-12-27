@@ -10,11 +10,9 @@ fn check_accepts_a_repository_with_nested_repositories() {
     let sample = Sample::new();
     let output = sample.greybox(&["check"]).assert().success();
     let shown = text(&output.get_output().stdout);
-    for expected in [
-        "3 repositories",
-        "nested repository: clones",
-        "nested repository: modules/lib",
-    ] {
+    for expected in
+        ["3 repositories", "nested repository: clones", "nested repository: modules/lib"]
+    {
         assert!(shown.contains(expected), "{shown}");
     }
     assert!(shown.contains("logo.png"), "{shown}");
@@ -25,11 +23,7 @@ fn check_accepts_a_repository_with_nested_repositories() {
 #[test]
 fn check_names_file_and_line_of_each_conflict() {
     let sample = Sample::new();
-    write(
-        &sample.root(),
-        "clones/src/note.txt",
-        "fine\nMyson was here\n",
-    );
+    write(&sample.root(), "clones/src/note.txt", "fine\nMyson was here\n");
     write(&sample.root(), "odd.txt", "DySon\n");
     write(&sample.root(), "myson.txt", "");
     write(&sample.root(), "dyson.txt", "");
@@ -73,16 +67,8 @@ fn init_sets_up_once_and_keeps_the_configuration() {
     std::fs::remove_dir_all(sample.root().join(".greybox")).unwrap();
     sample.greybox(&["check"]).assert().code(2);
     sample.greybox(&["init"]).assert().success();
-    assert!(
-        sample
-            .read(".greybox/config.toml")
-            .contains("Found: \"dyson-app\"")
-    );
-    assert!(
-        sample
-            .read(".claude/skills/greybox/SKILL.md")
-            .contains("name: greybox")
-    );
+    assert!(sample.read(".greybox/config.toml").contains("Found: \"dyson-app\""));
+    assert!(sample.read(".claude/skills/greybox/SKILL.md").contains("name: greybox"));
 
     sample.configure("");
     sample.greybox(&["init"]).assert().success();

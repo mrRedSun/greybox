@@ -5,11 +5,7 @@ use greybox_core::{ConflictKind, Lexicon, LexiconError, TermSpec};
 use proptest::prelude::*;
 
 fn spec(real: &str, alias: &str) -> TermSpec {
-    TermSpec {
-        real: real.into(),
-        alias: alias.into(),
-        exact: false,
-    }
+    TermSpec { real: real.into(), alias: alias.into(), exact: false }
 }
 
 fn lexicon() -> Lexicon {
@@ -32,10 +28,7 @@ fn reports_an_alias_that_is_already_there() {
     let conflicts = lexicon().audit("one\nfor Myson\n");
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0].line, 2);
-    assert_eq!(
-        conflicts[0].kind,
-        ConflictKind::AliasPresent("Myson".into())
-    );
+    assert_eq!(conflicts[0].kind, ConflictKind::AliasPresent("Myson".into()));
 }
 
 #[test]
@@ -52,48 +45,38 @@ fn an_extra_entry_covers_an_unusual_spelling() {
 
 #[test]
 fn an_exact_term_leaves_similar_words_alone() {
-    let exact = |real: &str, alias: &str| TermSpec {
-        exact: true,
-        ..spec(real, alias)
-    };
-    let lexicon = Lexicon::compile(&[
-        spec("Dyson", "Myson"),
-        exact("dsn_", "mzn_"),
-        exact("--ds-", "--mz-"),
-    ])
-    .unwrap();
+    let exact = |real: &str, alias: &str| TermSpec { exact: true, ..spec(real, alias) };
+    let lexicon =
+        Lexicon::compile(&[spec("Dyson", "Myson"), exact("dsn_", "mzn_"), exact("--ds-", "--mz-")])
+            .unwrap();
     let real = "token dsn_1, var(--ds-red), DSN_URL, dsn";
-    assert_eq!(
-        lexicon.disguise(real),
-        "token mzn_1, var(--mz-red), DSN_URL, dsn"
-    );
+    assert_eq!(lexicon.disguise(real), "token mzn_1, var(--mz-red), DSN_URL, dsn");
     assert_eq!(lexicon.audit(real), Vec::new());
 }
 
 #[test]
 fn other_spellings_of_an_exact_term_are_pointed_out() {
-    let terms = [TermSpec {
-        exact: true,
-        ..spec("dsn-", "mzn-")
-    }];
+    let terms = [TermSpec { exact: true, ..spec("dsn-", "mzn-") }];
     let lexicon = Lexicon::compile(&terms).unwrap();
     let found = |line, text: &str| (line, text.to_owned());
     assert_eq!(
         lexicon.near_reals("dsn-a\ntest_dsn_b DSN_C\nwords dsn. adsn_x"),
         [found(2, "_dsn_"), found(2, "DSN_")]
     );
-    assert_eq!(
-        lexicon.near_aliases("dsn-a test_mzn_plan"),
-        [found(1, "_mzn_")]
-    );
+    assert_eq!(lexicon.near_aliases("dsn-a test_mzn_plan"), [found(1, "_mzn_")]);
+}
+
+#[test]
+fn a_term_that_continues_as_a_word_is_pointed_out() {
+    let lexicon = Lexicon::compile(&[spec("Dyson", "North")]).unwrap();
+    let written = lexicon.restore("the northern border, northClient, north_x");
+    assert_eq!(written, "the dysonern border, dysonClient, dyson_x");
+    assert_eq!(lexicon.embedded_reals(&written), [(1, "dysonern".to_owned())]);
 }
 
 #[test]
 fn finds_terms_inside_binary_data() {
-    let wide: Vec<u8> = "xDYSONx"
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
+    let wide: Vec<u8> = "xDYSONx".encode_utf16().flat_map(u16::to_le_bytes).collect();
     assert!(lexicon().find_real(&wide).is_some());
     assert!(lexicon().find_real(b"\0\x01dYsOn\0").is_some());
     assert!(lexicon().find_real(b"\0\x01myson\0").is_none());
@@ -106,14 +89,8 @@ fn refuses_contradicting_terms() {
         compile(&[spec("Dyson", "Box"), spec("Acme", "box")]),
         LexiconError::SharedAlias { .. }
     ));
-    assert!(matches!(
-        compile(&[spec("art", "Partner")]),
-        LexiconError::AliasRevealsReal { .. }
-    ));
-    assert!(matches!(
-        compile(&[spec("a", "Box")]),
-        LexiconError::Unusable(_)
-    ));
+    assert!(matches!(compile(&[spec("art", "Partner")]), LexiconError::AliasRevealsReal { .. }));
+    assert!(matches!(compile(&[spec("a", "Box")]), LexiconError::Unusable(_)));
     assert!(matches!(
         compile(&[spec("Acme", "Box"), spec("Acme", "Crate")]),
         LexiconError::Repeated(_)

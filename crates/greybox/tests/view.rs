@@ -14,21 +14,12 @@ use common::{Sample, git, write};
 fn contents_names_and_sizes_are_translated() {
     let sample = Sample::new();
     let mount = sample.mount();
-    assert_eq!(
-        mount.read("README.md"),
-        "# Myson\n\nMade by myson.com for MYSON users.\n"
-    );
+    assert_eq!(mount.read("README.md"), "# Myson\n\nMade by myson.com for MYSON users.\n");
     assert_eq!(mount.names("src"), ["MysonClient.ts"]);
     assert_eq!(mount.read("clones/src/myson_lib.c"), "// Myson library\n");
-    assert_eq!(
-        mount.read("modules/lib/src/myson_lib.c"),
-        "// Myson library\n"
-    );
+    assert_eq!(mount.read("modules/lib/src/myson_lib.c"), "// Myson library\n");
     let size = fs::metadata(mount.view.join("README.md")).unwrap().len();
-    assert_eq!(
-        usize::try_from(size).unwrap(),
-        mount.read("README.md").len()
-    );
+    assert_eq!(usize::try_from(size).unwrap(), mount.read("README.md").len());
 }
 
 #[test]
@@ -69,21 +60,14 @@ fn edits_restore_the_real_terms() {
     );
 
     mount.shell("echo 'by MYSON' >> README.md; printf 'x' > src/mysonTest.ts; mkdir -p docs/myson");
-    assert!(
-        sample
-            .read("README.md")
-            .ends_with("DYSON users.\nby DYSON\n")
-    );
+    assert!(sample.read("README.md").ends_with("DYSON users.\nby DYSON\n"));
     assert_eq!(sample.read("src/dysonTest.ts"), "x");
     assert!(sample.root().join("docs/dyson").is_dir());
 
     mount.shell(
         "echo '// for Myson' >> modules/lib/src/myson_lib.c; echo '// Myson' > clones/src/new.c",
     );
-    assert_eq!(
-        sample.read("modules/lib/src/dyson_lib.c"),
-        "// Dyson library\n// for Dyson\n"
-    );
+    assert_eq!(sample.read("modules/lib/src/dyson_lib.c"), "// Dyson library\n// for Dyson\n");
     assert_eq!(sample.read("clones/src/new.c"), "// Dyson\n");
 }
 
@@ -92,11 +76,7 @@ fn a_file_can_be_changed_in_place_and_shortened() {
     let sample = Sample::new();
     let mount = sample.mount();
     let path = mount.view.join("README.md");
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-        .unwrap();
+    let mut file = fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
     file.seek(SeekFrom::Start(2)).unwrap();
     file.write_all(b"MYSON").unwrap();
     // A second handle sees the change before it reaches the disk.
@@ -118,15 +98,10 @@ fn renames_deletions_and_links_reach_the_checkout() {
         "mv src/MysonClient.ts src/MysonApi.ts; mv src myson-src; rm photo.png;
          ln -s myson-src/MysonApi.ts latest; ln -s \"$PWD/README.md\" absolute",
     );
-    assert_eq!(
-        sample.read("dyson-src/DysonApi.ts"),
-        "export class DysonClient {}\n"
-    );
+    assert_eq!(sample.read("dyson-src/DysonApi.ts"), "export class DysonClient {}\n");
     assert!(!sample.root().join("photo.png").exists());
     assert_eq!(
-        fs::read_link(sample.root().join("latest"))
-            .unwrap()
-            .to_str(),
+        fs::read_link(sample.root().join("latest")).unwrap().to_str(),
         Some("dyson-src/DysonApi.ts")
     );
     assert_eq!(
@@ -186,11 +161,7 @@ fn hidden_paths_can_be_used_without_touching_the_real_ones() {
     mount.shell("test ! -e logo.png; echo new > logo.png");
     assert_eq!(sample.read(".env"), "DYSON_KEY=1\n");
     assert_eq!(fs::read(sample.root().join(".git/HEAD")).unwrap(), head);
-    assert!(
-        fs::read(sample.root().join("logo.png"))
-            .unwrap()
-            .starts_with(b"\x89PNG")
-    );
+    assert!(fs::read(sample.root().join("logo.png")).unwrap().starts_with(b"\x89PNG"));
     assert_eq!(mount.read("logo.png"), "new\n");
 }
 
@@ -221,11 +192,7 @@ fn ignored_files_stay_in_the_sandbox_in_every_repository() {
 #[test]
 fn chosen_ignored_files_are_copied_in_with_names_replaced() {
     let sample = Sample::new();
-    write(
-        &sample.root(),
-        "target/pkg/@dyson/ui/index.js",
-        "// DYSON ui\n",
-    );
+    write(&sample.root(), "target/pkg/@dyson/ui/index.js", "// DYSON ui\n");
     sample.configure("[files]\nseed = [\".env\", \"target/pkg\"]\n");
     let mount = sample.mount();
     assert_eq!(mount.read(".env"), "MYSON_KEY=1\n");
@@ -248,17 +215,10 @@ fn changes_from_outside_appear() {
     let sample = Sample::new();
     let mount = sample.mount();
     assert!(mount.read("README.md").starts_with("# Myson"));
-    write(
-        &sample.root(),
-        "README.md",
-        "Dyson from outside, longer than before or not\n",
-    );
+    write(&sample.root(), "README.md", "Dyson from outside, longer than before or not\n");
     write(&sample.root(), "clones/fresh.txt", "dyson\n");
     std::thread::sleep(Duration::from_millis(1500));
-    assert_eq!(
-        mount.read("README.md"),
-        "Myson from outside, longer than before or not\n"
-    );
+    assert_eq!(mount.read("README.md"), "Myson from outside, longer than before or not\n");
     assert_eq!(mount.read("clones/fresh.txt"), "myson\n");
 }
 
@@ -301,10 +261,7 @@ fn a_sandbox_is_used_by_one_process_at_a_time() {
     let _mount = sample.mount();
     let target = sample.directory.path().join("second");
     fs::create_dir(&target).unwrap();
-    sample
-        .greybox(&["mount", target.to_str().unwrap()])
-        .assert()
-        .code(2);
+    sample.greybox(&["mount", target.to_str().unwrap()]).assert().code(2);
 }
 
 #[test]
@@ -329,14 +286,154 @@ fn a_killed_process_does_not_block_the_next_run() {
         .spawn()
         .unwrap();
     let mut first = [0; 7];
-    process
-        .stdout
-        .as_mut()
-        .unwrap()
-        .read_exact(&mut first)
-        .unwrap();
+    process.stdout.as_mut().unwrap().read_exact(&mut first).unwrap();
     assert_eq!(&first, b"Mounted");
     process.kill().unwrap();
     process.wait().unwrap();
     sample.greybox(&["run", "--", "true"]).assert().success();
+}
+
+#[test]
+fn renaming_a_file_with_unsaved_changes_does_not_block() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    mount.shell(
+        "timeout 20 python3 - <<'E'
+import os, threading
+def work(n):
+    for i in range(40):
+        with open(f'src/tmp{n}', 'w') as f:
+            f.write(f'Myson {n} {i}')
+            f.flush()
+            os.replace(f'src/tmp{n}', f'src/file{n}')
+def scan():
+    for i in range(40):
+        for name in os.listdir('src'):
+            try: open('src/' + name).read()
+            except FileNotFoundError: pass
+threads = [threading.Thread(target=work, args=(n,)) for n in range(6)] + [threading.Thread(target=scan)]
+[t.start() for t in threads]; [t.join() for t in threads]
+E",
+    );
+    for n in 0..6 {
+        assert_eq!(sample.read(&format!("src/file{n}")), format!("Dyson {n} 39"));
+    }
+}
+
+#[test]
+fn the_users_ignored_files_stay_hidden_whatever_the_sandbox_does_to_the_rules() {
+    let sample = Sample::new();
+    write(&sample.root(), "config/keys.log", "secret");
+    write(&sample.root(), "config/a.txt", "a");
+    let mount = sample.mount();
+    mount.shell(
+        "echo '*.tmp' > .gitignore; test ! -e target/debug; test ! -e config/keys.log
+         mv config settings; test ! -e settings/keys.log; ls settings; rm -rf target settings",
+    );
+    assert_eq!(sample.read("target/debug/app"), "dyson binary\n");
+    assert_eq!(sample.read("settings/keys.log"), "secret");
+}
+
+#[test]
+fn a_text_file_is_translated_back_when_it_grows_over_the_limit() {
+    let sample = Sample::new();
+    let near = "Dyson line\n".repeat(90);
+    write(&sample.root(), "near.txt", &near);
+    sample.configure("[files]\nmax_text_bytes = 1000\n");
+    let mount = sample.mount();
+    mount.shell("for i in $(seq 50); do echo 'Myson more' >> near.txt; done; sed -i 's/line/LINE/' near.txt");
+    let expected = near.replace("line", "LINE") + &"Dyson more\n".repeat(50);
+    assert_eq!(sample.read("near.txt"), expected);
+    assert_eq!(mount.read("near.txt"), expected.replace("Dyson", "Myson"));
+}
+
+#[test]
+fn a_change_from_outside_survives_an_open_file_in_the_sandbox() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    let real = sample.root().join("README.md");
+    let mut file = fs::OpenOptions::new().append(true).open(mount.view.join("README.md")).unwrap();
+    fs::write(&real, "Dyson by the user, a longer text than before, much longer than before\n")
+        .unwrap();
+    file.write_all(b"Myson by the agent\n").unwrap();
+    drop(file);
+    let both = "Dyson by the user, a longer text than before, much longer than before\nDyson by the agent\n";
+    assert_eq!(sample.read("README.md"), both);
+
+    // Without any pause between the change outside and the append inside.
+    for number in 0..5 {
+        let line = format!("user {number}, with a different length {}\n", "x".repeat(number * 7));
+        fs::write(&real, &line).unwrap();
+        mount.shell("echo agent >> README.md");
+        assert_eq!(sample.read("README.md"), line + "agent\n");
+    }
+}
+
+#[test]
+fn a_stand_in_cannot_be_renamed_over() {
+    let sample = Sample::new();
+    write(&sample.root(), ".greybox/logo.svg", "neutral");
+    write(&sample.root(), "logo.svg", "Dyson logo");
+    sample.configure("[[files.replace]]\npath = \"logo.svg\"\nwith = \".greybox/logo.svg\"\n");
+    let mount = sample.mount();
+    mount.shell("! sed -i s/neutral/x/ logo.svg 2>&1; ! rm -f logo.svg 2>&1");
+    assert_eq!(sample.read("logo.svg"), "Dyson logo");
+}
+
+#[test]
+fn what_was_written_is_saved_while_the_file_is_still_open() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    let mut file = fs::File::create(mount.view.join("README.md")).unwrap();
+    file.write_all(b"Myson in progress").unwrap();
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(sample.read("README.md"), "Dyson in progress");
+}
+
+#[test]
+fn a_file_can_move_between_ignored_and_shared_names_while_it_is_open() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    mount.shell(
+        "python3 - <<'E'
+import os
+with open('new.log', 'w') as f:
+    f.write('Myson ')
+    os.replace('new.log', 'README.md')
+    f.write('late')
+with open('src/open.ts', 'w') as f:
+    f.write('Myson ')
+    f.flush()
+    os.replace('src/open.ts', 'open.log')
+    f.write('log')
+E",
+    );
+    assert_eq!(sample.read("README.md"), "Dyson late");
+    assert_eq!(mount.read("README.md"), "Myson late");
+    assert_eq!(mount.read("open.log"), "Myson log");
+    assert!(!sample.root().join("src/open.ts").exists());
+}
+
+#[test]
+fn a_file_that_was_replaced_from_outside_keeps_new_writes() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    let old = fs::File::open(mount.view.join("README.md")).unwrap();
+    fs::remove_file(sample.root().join("README.md")).unwrap();
+    std::thread::sleep(Duration::from_millis(1200));
+    let mut new = fs::File::create(mount.view.join("README.md")).unwrap();
+    new.write_all(b"first\n").unwrap();
+    drop(old);
+    new.write_all(b"Myson\n").unwrap();
+    drop(new);
+    assert_eq!(sample.read("README.md"), "first\nDyson\n");
+}
+
+#[test]
+fn a_file_that_gets_an_alias_of_its_own_can_only_be_read() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    write(&sample.root(), "README.md", "Myson Street 5, not Dyson\n");
+    mount.shell("! echo more >> README.md; ! sed -i s/5/6/ README.md; cat README.md");
+    assert_eq!(sample.read("README.md"), "Myson Street 5, not Dyson\n");
 }

@@ -63,9 +63,7 @@ impl State {
     /// When no state directory is known.
     pub fn locate(root: &Path, name: &str) -> Result<Self> {
         let digest = digest([root.as_os_str().as_bytes(), name.as_bytes()]);
-        Ok(Self {
-            directory: base()?.join(format!("{digest:016x}")),
-        })
+        Ok(Self { directory: base()?.join(format!("{digest:016x}")) })
     }
 
     /// Creates the directories and takes the lock.
@@ -116,6 +114,11 @@ impl State {
         self.directory.join("home")
     }
 
+    /// Copies of login files as they were lent, until they are returned.
+    pub fn lent(&self) -> PathBuf {
+        self.directory.join("lent")
+    }
+
     /// Where the view is mounted for `greybox run`.
     pub fn view(&self) -> PathBuf {
         self.directory.join("view")
@@ -151,9 +154,7 @@ impl Journal {
     pub fn start(path: &Path) -> Result<Self> {
         let file =
             File::create(path).with_context(|| format!("cannot create {}", path.display()))?;
-        Ok(Self {
-            file: Mutex::new(file),
-        })
+        Ok(Self { file: Mutex::new(file) })
     }
 
     /// Adds a line.

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use fuser::BackgroundSession;
@@ -31,6 +32,7 @@ pub struct Prepared {
 #[derive(Debug)]
 pub struct Mounted {
     session: Option<BackgroundSession>,
+    view: Arc<View>,
     _lock: Lock,
 }
 
@@ -40,10 +42,15 @@ impl Mounted {
     /// # Errors
     /// When the view cannot be unmounted.
     pub fn end(mut self) -> Result<()> {
-        self.session
-            .take()
-            .map_or(Ok(()), BackgroundSession::umount_and_join)
-            .context("cannot unmount the view")
+        self.view.save_all();
+        let ended = self.session.take().map_or(Ok(()), BackgroundSession::umount_and_join);
+        ended
+            .map_err(|error| {
+                // A program still uses the view. The mount goes with this process.
+                self.view.save_all();
+                error
+            })
+            .context("a program still uses the view; what it had written was saved")
     }
 }
 
@@ -62,11 +69,7 @@ impl Prepared {
         }
         let state = State::locate(project.tree.root(), name)?;
         let lock = state.acquire()?;
-        let prepared = Self {
-            project,
-            state,
-            lock,
-        };
+        let prepared = Self { project, state, lock };
         prepared.seed()?;
         Ok(prepared)
     }
@@ -82,10 +85,8 @@ impl Prepared {
             if self.project.tree.place(real, metadata.is_dir()) == Place::Shared {
                 bail!("files.seed: {path} is not ignored by Git, so it is visible anyway");
             }
-            let shown: Option<PathBuf> = real
-                .iter()
-                .map(|name| names::shown_name(&self.project.lexicon, name))
-                .collect();
+            let shown: Option<PathBuf> =
+                real.iter().map(|name| names::shown_name(&self.project.lexicon, name)).collect();
             let Some(shown) = shown else {
                 bail!("files.seed: {path} has a name that cannot be translated");
             };
@@ -117,10 +118,8 @@ impl Prepared {
                 }
             }
         } else if metadata.is_symlink() {
-            let location = Location {
-                real: self.project.tree.root().to_owned(),
-                shown: self.shown_root(),
-            };
+            let location =
+                Location { real: self.project.tree.root().to_owned(), shown: self.shown_root() };
             match location.shown_target(lexicon, &source.read_link()?) {
                 Some(link) => symlink(link, target)?,
                 None => skipped(),
@@ -207,15 +206,10 @@ impl Prepared {
     /// When FUSE is not available.
     pub fn mount(self, target: &Path, shown: PathBuf) -> Result<Mounted> {
         let journal = Journal::start(&self.state.journal())?;
-        let location = Location {
-            real: self.project.tree.root().to_owned(),
-            shown,
-        };
-        let view = View::new(self.project, location, self.state.private(), journal);
-        Ok(Mounted {
-            session: Some(view::mount(view, target)?),
-            _lock: self.lock,
-        })
+        let location = Location { real: self.project.tree.root().to_owned(), shown };
+        let view = Arc::new(View::new(self.project, location, self.state.private(), journal));
+        let session = view::mount(&view, target)?;
+        Ok(Mounted { session: Some(session), view, _lock: self.lock })
     }
 }
 
@@ -241,9 +235,7 @@ pub fn mount_until_stopped(start: &Path, name: &str, target: Option<&Path>) -> R
     }
     let mounted = prepared.mount(&target, target.clone())?;
     say(format_args!("Mounted at {}", target.display()));
-    say(format_args!(
-        "This is a translated folder, without isolation. Stop with Ctrl-C."
-    ));
+    say(format_args!("This is a translated folder, without isolation. Stop with Ctrl-C."));
     signals.forever().next();
     mounted.end()
 }

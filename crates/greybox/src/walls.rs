@@ -21,15 +21,8 @@ const USER: &str = "dev";
 const HOST_NAME: &str = "workstation";
 
 /// Toolchains that are shared read-only when they exist in the home directory.
-const TOOLCHAINS: [&str; 7] = [
-    ".cargo/bin",
-    ".rustup",
-    ".nvm",
-    ".bun/bin",
-    ".deno/bin",
-    ".volta",
-    ".local/share/mise",
-];
+const TOOLCHAINS: [&str; 7] =
+    [".cargo/bin", ".rustup", ".nvm", ".bun/bin", ".deno/bin", ".volta", ".local/share/mise"];
 
 /// Variables that are passed on as they are.
 const VARIABLES: [&str; 6] = ["TERM", "COLORTERM", "LANG", "LC_ALL", "TZ", "NO_COLOR"];
@@ -98,11 +91,7 @@ impl Arguments<'_> {
                 }
                 if path.is_symlink() {
                     let target = std::fs::read_link(&path)?;
-                    self.add([
-                        "--symlink".as_ref(),
-                        target.as_ref(),
-                        place(&path)?.as_ref(),
-                    ]);
+                    self.add(["--symlink".as_ref(), target.as_ref(), place(&path)?.as_ref()]);
                 } else {
                     self.read_only(&path, &place(&path)?);
                 }
@@ -138,10 +127,7 @@ fn tells_name(lexicon: &Lexicon, path: &Path) -> bool {
 
 /// Fails with advice when bubblewrap cannot work here.
 fn try_bubblewrap(lexicon: &Lexicon) -> Result<()> {
-    let mut arguments = Arguments {
-        list: Vec::new(),
-        lexicon,
-    };
+    let mut arguments = Arguments { list: Vec::new(), lexicon };
     arguments.add(["--unshare-user", "--unshare-pid"].map(OsStr::new));
     programs(&mut arguments)?;
     let output = Command::new("bwrap")
@@ -190,11 +176,7 @@ fn telling(directory: &Path, depth: usize, contents: bool, lexicon: &Lexicon) ->
                 && kind.is_file()
                 && entry.metadata().is_ok_and(|found| found.len() <= LARGEST)
                 && std::fs::read(&path).is_ok_and(|bytes| lexicon.find_real(&bytes).is_some());
-            if holds {
-                vec![Telling::Content(path)]
-            } else {
-                Vec::new()
-            }
+            if holds { vec![Telling::Content(path)] } else { Vec::new() }
         })
         .collect()
 }
@@ -249,11 +231,7 @@ fn system(arguments: &mut Arguments<'_>, lexicon: &Lexicon) -> Result<()> {
         let directory = Path::new(directory);
         // A link such as /usr/lib64 is covered through its target.
         if !directory.is_symlink() {
-            arguments.conceal(
-                directory,
-                directory,
-                &telling(directory, depth, false, lexicon),
-            )?;
+            arguments.conceal(directory, directory, &telling(directory, depth, false, lexicon))?;
         }
     }
     // Often a link into /run, which is empty inside.
@@ -283,20 +261,12 @@ fn identity(
         });
         // The members of a group are people.
         let services = services.map(|line| match file {
-            "/etc/group" => {
-                line.rsplit_once(':')
-                    .map_or(line, |(kept, _)| kept)
-                    .to_owned()
-                    + ":"
-            }
+            "/etc/group" => line.rsplit_once(':').map_or(line, |(kept, _)| kept).to_owned() + ":",
             _ => line.to_owned(),
         });
         Ok(services.chain([own]).map(|line| line + "\n").collect())
     };
-    let own_name = rustix::system::uname()
-        .nodename()
-        .to_string_lossy()
-        .into_owned();
+    let own_name = rustix::system::uname().nodename().to_string_lossy().into_owned();
     let hosts: String = std::fs::read_to_string("/etc/hosts")
         .unwrap_or_default()
         .lines()
@@ -310,17 +280,8 @@ fn identity(
         .chain([format!("127.0.1.1 {HOST_NAME}\n")])
         .collect();
     let files = [
-        (
-            "passwd",
-            accounts(
-                "/etc/passwd",
-                format!("{USER}:x:{user}:{group}::{HOME}:/bin/bash"),
-            )?,
-        ),
-        (
-            "group",
-            accounts("/etc/group", format!("{USER}:x:{group}:"))?,
-        ),
+        ("passwd", accounts("/etc/passwd", format!("{USER}:x:{user}:{group}::{HOME}:/bin/bash"))?),
+        ("group", accounts("/etc/group", format!("{USER}:x:{group}:"))?),
         ("hosts", hosts),
         ("hostname", format!("{HOST_NAME}\n")),
         ("gitconfig", String::new()),
@@ -343,17 +304,9 @@ fn tools(
     home: &Path,
     program: &Path,
 ) -> Result<Vec<PathBuf>> {
-    let configured = project
-        .config
-        .run
-        .tools
-        .iter()
-        .filter_map(|path| path.strip_prefix("~/"));
+    let configured = project.config.run.tools.iter().filter_map(|path| path.strip_prefix("~/"));
     let mut shared: Vec<&Path> = Vec::new();
-    for tool in configured
-        .chain(TOOLCHAINS)
-        .map(|path| Path::new(path.trim_end_matches('/')))
-    {
+    for tool in configured.chain(TOOLCHAINS).map(|path| Path::new(path.trim_end_matches('/'))) {
         let outside = home.join(tool);
         if outside.exists() && !shared.iter().any(|known| tool.starts_with(known)) {
             arguments.read_only(&outside, &Path::new(HOME).join(tool));
@@ -391,9 +344,7 @@ pub fn find_program(name: &str) -> Result<PathBuf> {
     let found = if name.contains('/') {
         std::path::absolute(name).ok().filter(|path| path.is_file())
     } else {
-        std::env::split_paths(&known)
-            .map(|path| path.join(name))
-            .find(|path| path.is_file())
+        std::env::split_paths(&known).map(|path| path.join(name)).find(|path| path.is_file())
     };
     found.with_context(|| format!("the program {name:?} is not installed"))
 }
@@ -402,12 +353,8 @@ pub fn find_program(name: &str) -> Result<PathBuf> {
 /// through a file that only it can read.
 fn pass_arguments(arguments: &Arguments<'_>, scratch: &Path) -> Result<std::fs::File> {
     let path = scratch.join("arguments");
-    let mut file = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&path)?;
+    let mut file =
+        std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path)?;
     for argument in &arguments.list {
         file.write_all(argument.as_bytes())?;
         file.write_all(&[0])?;
@@ -436,16 +383,10 @@ pub fn build(
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
     let scratch = state.scratch()?;
     let own = |id: u32| if id == 0 { 1000 } else { id };
-    let ids = (
-        own(rustix::process::getuid().as_raw()),
-        own(rustix::process::getgid().as_raw()),
-    );
+    let ids = (own(rustix::process::getuid().as_raw()), own(rustix::process::getgid().as_raw()));
     let runtime = PathBuf::from(format!("/run/user/{}", ids.0));
 
-    let mut arguments = Arguments {
-        list: Vec::new(),
-        lexicon,
-    };
+    let mut arguments = Arguments { list: Vec::new(), lexicon };
     arguments.add(["--unshare-user", "--unshare-pid", "--unshare-uts"].map(OsStr::new));
     arguments.add(["--unshare-cgroup-try", "--die-with-parent"].map(OsStr::new));
     arguments.add(["--hostname", HOST_NAME].map(OsStr::new));
@@ -468,10 +409,7 @@ pub fn build(
     }
     for path in project.config.run.expose.iter().map(Path::new) {
         if !path.is_absolute() || lexicon.find_real(path.as_os_str().as_bytes()).is_some() {
-            bail!(
-                "run.expose: {} must be absolute and free of real terms",
-                path.display()
-            );
+            bail!("run.expose: {} must be absolute and free of real terms", path.display());
         }
         arguments.writable(path, path);
     }
@@ -481,10 +419,9 @@ pub fn build(
     }
     arguments.add(["--chdir".as_ref(), shown.as_ref()]);
 
-    let inside_program = program.strip_prefix(&home).map_or_else(
-        |_| program.to_owned(),
-        |inside| Path::new(HOME).join(inside),
-    );
+    let inside_program = program
+        .strip_prefix(&home)
+        .map_or_else(|_| program.to_owned(), |inside| Path::new(HOME).join(inside));
     for path in [state.directory(), &home] {
         if lexicon.find_real(path.as_os_str().as_bytes()).is_some() {
             tell(format_args!(
@@ -498,24 +435,12 @@ pub fn build(
     let file = pass_arguments(&arguments, &scratch)?;
     let descriptor = std::os::fd::AsRawFd::as_raw_fd(&file).to_string();
     let mut command = Command::new("bwrap");
-    command
-        .args(["--args", &descriptor, "--"])
-        .arg(inside_program)
-        .args(program_arguments);
+    command.args(["--args", &descriptor, "--"]).arg(inside_program).args(program_arguments);
     command.env_clear();
-    command.envs(
-        VARIABLES
-            .iter()
-            .filter_map(|name| Some((*name, std::env::var_os(name)?))),
-    );
+    command.envs(VARIABLES.iter().filter_map(|name| Some((*name, std::env::var_os(name)?))));
     command.envs(desktop.variables.iter().map(|(name, value)| (*name, value)));
     command.env("PATH", std::env::join_paths(search)?);
-    command.envs([
-        ("HOME", HOME),
-        ("USER", USER),
-        ("LOGNAME", USER),
-        ("SHELL", "/bin/bash"),
-    ]);
+    command.envs([("HOME", HOME), ("USER", USER), ("LOGNAME", USER), ("SHELL", "/bin/bash")]);
     command.env("XDG_RUNTIME_DIR", &runtime);
     for name in &project.config.run.env {
         match std::env::var(name) {
@@ -528,9 +453,5 @@ pub fn build(
     for (name, value) in &project.config.run.set {
         command.env(name, lexicon.disguise(value));
     }
-    Ok(Walls {
-        command,
-        _desktop: desktop,
-        _arguments: file,
-    })
+    Ok(Walls { command, _desktop: desktop, _arguments: file })
 }

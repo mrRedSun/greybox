@@ -40,7 +40,8 @@ directory.
 | Files that Git ignores | Not mirrored; the sandbox has its own |
 | Submodules and clones inside the repository | Like the rest, each with its own ignore rules |
 
-A hidden path can still be written to. The file then exists only in the
+What was hidden or ignored at the start stays out of reach, also when the agent
+changes `.gitignore`. A hidden path can still be written to. The file then exists only in the
 sandbox, and `greybox verify` lists it.
 
 Chapters: config, run, brief, verify, desktop, limits, troubleshooting.

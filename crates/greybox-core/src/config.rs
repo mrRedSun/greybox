@@ -137,20 +137,14 @@ fn climbs(path: &str) -> bool {
 
 fn inside_repository(key: &'static str, path: &str) -> Result<(), ConfigError> {
     if path.is_empty() || path.starts_with('/') || climbs(path) {
-        return Err(ConfigError::OutsideRepository {
-            key,
-            path: path.to_owned(),
-        });
+        return Err(ConfigError::OutsideRepository { key, path: path.to_owned() });
     }
     Ok(())
 }
 
 fn inside_home(key: &'static str, path: &str) -> Result<(), ConfigError> {
     if path.strip_prefix("~/").is_none_or(str::is_empty) || climbs(path) {
-        return Err(ConfigError::OutsideHome {
-            key,
-            path: path.to_owned(),
-        });
+        return Err(ConfigError::OutsideHome { key, path: path.to_owned() });
     }
     Ok(())
 }
@@ -197,10 +191,7 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_refused() {
-        assert!(matches!(
-            Config::parse("[files]\nhidden = []"),
-            Err(ConfigError::Syntax(_))
-        ));
+        assert!(matches!(Config::parse("[files]\nhidden = []"), Err(ConfigError::Syntax(_))));
         assert!(matches!(
             Config::parse("[[terms]]\nreal = \"A1\"\nalias = \"B1\"\ncase = true"),
             Err(ConfigError::Syntax(_))
@@ -210,19 +201,10 @@ mod tests {
     #[test]
     fn paths_stay_where_they_belong() {
         for text in ["[files]\nseed = [\"../x\"]", "[files]\nseed = [\"/etc\"]"] {
-            assert!(matches!(
-                Config::parse(text),
-                Err(ConfigError::OutsideRepository { .. })
-            ));
+            assert!(matches!(Config::parse(text), Err(ConfigError::OutsideRepository { .. })));
         }
-        for text in [
-            "[run]\nhome = [\"/etc/passwd\"]",
-            "[run]\ntools = [\"~/a/../../b\"]",
-        ] {
-            assert!(matches!(
-                Config::parse(text),
-                Err(ConfigError::OutsideHome { .. })
-            ));
+        for text in ["[run]\nhome = [\"/etc/passwd\"]", "[run]\ntools = [\"~/a/../../b\"]"] {
+            assert!(matches!(Config::parse(text), Err(ConfigError::OutsideHome { .. })));
         }
     }
 }

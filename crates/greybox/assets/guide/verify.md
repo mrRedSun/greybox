@@ -11,6 +11,8 @@ It exits with 0 when the mapping held, and with 1 when something needs a look:
   agent may have split or abbreviated it. Put the real name there.
 - **Something that resembles an alias**: the agent wrote an exact alias with
   another separator or letter case, such as `test_nrt_pro` for `nrt-`.
+- **A real term inside a longer word**: the agent wrote an ordinary word that
+  contains an alias, and it was translated. Restore the word.
 - **Changed binary or large files that contain an alias**: these are never
   translated. Generate the file again in the checkout.
 - **Noted during the last run**: for example, the agent wrote a real term. Each

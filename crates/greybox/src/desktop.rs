@@ -128,9 +128,7 @@ impl Desktop {
                 let copy = scratch.join("xauthority");
                 std::fs::write(&copy, credentials)?;
                 let inside = runtime.join("xauthority");
-                desktop
-                    .variables
-                    .push(("XAUTHORITY", inside.clone().into()));
+                desktop.variables.push(("XAUTHORITY", inside.clone().into()));
                 desktop.binds.push((copy, inside));
             }
         }
@@ -138,11 +136,7 @@ impl Desktop {
             return Ok(desktop);
         };
         let wayland = variable("WAYLAND_DISPLAY");
-        for name in RUNTIME_SOCKETS
-            .iter()
-            .map(OsString::from)
-            .chain(wayland.clone())
-        {
+        for name in RUNTIME_SOCKETS.iter().map(OsString::from).chain(wayland.clone()) {
             let socket = outside.join(&name);
             if socket.exists() {
                 desktop.binds.push((socket, runtime.join(name)));
@@ -152,9 +146,7 @@ impl Desktop {
             desktop.variables.push(("WAYLAND_DISPLAY", display));
         }
         for name in ["XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"] {
-            desktop
-                .variables
-                .extend(variable(name).map(|value| (name, value)));
+            desktop.variables.extend(variable(name).map(|value| (name, value)));
         }
         if let Some(address) = variable("DBUS_SESSION_BUS_ADDRESS") {
             let socket = scratch.join("bus");
@@ -163,9 +155,7 @@ impl Desktop {
                 let inside = runtime.join("bus");
                 let mut address = OsString::from("unix:path=");
                 address.push(&inside);
-                desktop
-                    .variables
-                    .push(("DBUS_SESSION_BUS_ADDRESS", address));
+                desktop.variables.push(("DBUS_SESSION_BUS_ADDRESS", address));
                 desktop.binds.push((socket, inside));
             }
         }
@@ -182,10 +172,7 @@ mod tests {
         let entry = b"\x01\x00\x00\x03box\x00\x011\x00\x02MI\x00\x02ab";
         let rewritten = b"\xff\xff\x00\x00\x00\x011\x00\x02MI\x00\x02ab";
         let two = [entry.as_slice(), entry].concat();
-        assert_eq!(
-            for_any_host(&two).unwrap(),
-            [rewritten.as_slice(), rewritten].concat()
-        );
+        assert_eq!(for_any_host(&two).unwrap(), [rewritten.as_slice(), rewritten].concat());
         assert_eq!(for_any_host(&entry[..9]), None);
     }
 }

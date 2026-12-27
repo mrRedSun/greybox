@@ -32,13 +32,7 @@ fn changes(project: &Project) -> Result<Vec<Changes>> {
         let output = Command::new("git")
             .arg("-C")
             .arg(&directory)
-            .args([
-                "status",
-                "--porcelain",
-                "-z",
-                "--no-renames",
-                "--untracked-files=all",
-            ])
+            .args(["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"])
             .output()
             .context("git could not be started")?;
         if !output.status.success() {
@@ -49,23 +43,21 @@ fn changes(project: &Project) -> Result<Vec<Changes>> {
             .split(|byte| *byte == 0)
             .filter_map(|line| {
                 let (state, name) = std::str::from_utf8(line).ok()?.split_at_checked(3)?;
-                Some((
-                    state.trim().to_owned(),
-                    prefix.join(name.trim_end_matches('/')),
-                ))
+                Some((state.trim().to_owned(), prefix.join(name.trim_end_matches('/'))))
             })
             .filter(|(_, path)| !prefixes.contains(&path.as_path()))
             .collect();
-        all.push(Changes {
-            prefix: (*prefix).to_owned(),
-            files,
-        });
+        all.push(Changes { prefix: (*prefix).to_owned(), files });
     }
     Ok(all)
 }
 
-/// Lines that are new since the last commit and resemble an alias.
-fn resembling(project: &Project, changes: &[Changes]) -> Result<Vec<String>> {
+/// What `search` finds in lines that are new since the last commit.
+fn in_new_lines(
+    project: &Project,
+    changes: &[Changes],
+    search: impl Fn(&str) -> Vec<(usize, String)>,
+) -> Result<Vec<String>> {
     let mut found = Vec::new();
     for repository in changes {
         for (_, path) in &repository.files {
@@ -76,8 +68,8 @@ fn resembling(project: &Project, changes: &[Changes]) -> Result<Vec<String>> {
             let Ok(text) = std::fs::read_to_string(&absolute) else {
                 continue;
             };
-            let mut near = project.lexicon.near_aliases(&text);
-            if near.is_empty() {
+            let mut places = search(&text);
+            if places.is_empty() {
                 continue;
             }
             let mut version = std::ffi::OsString::from("HEAD:./");
@@ -91,13 +83,12 @@ fn resembling(project: &Project, changes: &[Changes]) -> Result<Vec<String>> {
                 .context("git could not be started")?;
             let before = String::from_utf8_lossy(&committed.stdout).into_owned();
             let old: std::collections::HashSet<&str> = before.lines().collect();
-            near.retain(|(line, _)| {
-                text.lines()
-                    .nth(line.saturating_sub(1))
-                    .is_some_and(|line| !old.contains(line))
+            places.retain(|(line, _)| {
+                text.lines().nth(line.saturating_sub(1)).is_some_and(|line| !old.contains(line))
             });
             found.extend(
-                near.into_iter()
+                places
+                    .into_iter()
                     .map(|(line, word)| format!("{}:{line}: {word:?}", path.display())),
             );
         }
@@ -152,10 +143,7 @@ fn traces(project: &Project, directory: &Path, found: &mut Vec<PathBuf>) -> Resu
         let entry = entry?;
         let path = entry.path();
         let kind = entry.file_type()?;
-        let named = project
-            .lexicon
-            .find_real(entry.file_name().as_encoded_bytes())
-            .is_some();
+        let named = project.lexicon.find_real(entry.file_name().as_encoded_bytes()).is_some();
         if named {
             found.push(path);
         } else if kind.is_dir() {
@@ -199,12 +187,7 @@ fn left_behind(
 
 fn seeded(project: &Project, path: &Path) -> bool {
     names::real_path(&project.lexicon, path).is_some_and(|real| {
-        project
-            .config
-            .files
-            .seed
-            .iter()
-            .any(|seed| real.starts_with(seed.trim_end_matches('/')))
+        project.config.files.seed.iter().any(|seed| real.starts_with(seed.trim_end_matches('/')))
     })
 }
 
@@ -240,10 +223,8 @@ pub fn verify(start: &Path, name: &str) -> Result<bool> {
         } else {
             format!("Uncommitted changes in {}:", repository.prefix.display())
         };
-        let lines = repository
-            .files
-            .iter()
-            .map(|(kind, path)| format!("{kind:2} {}", path.display()));
+        let lines =
+            repository.files.iter().map(|(kind, path)| format!("{kind:2} {}", path.display()));
         section(&title, lines);
     }
 
@@ -252,10 +233,7 @@ pub fn verify(start: &Path, name: &str) -> Result<bool> {
         .flat_map(|repository| &repository.files)
         .filter(|(_, path)| project.tree.place(path, false) == Place::Hidden)
         .map(|(kind, path)| format!("{kind:2} {}", path.display()));
-    section(
-        "Uncommitted, but hidden from the sandbox, so not its work:",
-        unseen,
-    );
+    section("Uncommitted, but hidden from the sandbox, so not its work:", unseen);
 
     let mapping = check::check(&project)?.findings;
     let journal = std::fs::read_to_string(state.journal()).unwrap_or_default();
@@ -270,10 +248,7 @@ pub fn verify(start: &Path, name: &str) -> Result<bool> {
     behind.retain(|path| !seeded(&project, path));
 
     let shown = |paths: Vec<PathBuf>| {
-        paths
-            .into_iter()
-            .map(|path| path.display().to_string())
-            .collect::<Vec<_>>()
+        paths.into_iter().map(|path| path.display().to_string()).collect::<Vec<_>>()
     };
     let findings = [
         section(
@@ -282,7 +257,11 @@ pub fn verify(start: &Path, name: &str) -> Result<bool> {
         ),
         section(
             "New lines with something that resembles an alias; the real form may differ:",
-            resembling(&project, &changes)?,
+            in_new_lines(&project, &changes, |text| project.lexicon.near_aliases(text))?,
+        ),
+        section(
+            "New lines with a real term inside a longer word; the agent may have meant that word:",
+            in_new_lines(&project, &changes, |text| project.lexicon.embedded_reals(text))?,
         ),
         section(
             "Changed binary or large files that contain an alias; they are never translated:",

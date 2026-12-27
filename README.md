@@ -9,7 +9,7 @@ real names restored.
 
 ```
 your checkout                         the sandbox
-src/AcmeClient.ts          <->        src/NorthClient.ts
+src/AcmeClient.ts          <->        src/NorvClient.ts
 https://api.acme.example   <->        https://api.north.example
 .git, .env, your home                 not there
 ```
@@ -49,7 +49,7 @@ greybox verify                     # reports changes, leftovers and leaks
 ```toml
 [[terms]]
 real = "Acme Cloud"     # also acme-cloud, acme_cloud, acmeCloud, ACME_CLOUD
-alias = "North Peak"
+alias = "Norva Peek"
 
 [skills]
 hide = ["deploy"]

@@ -49,6 +49,10 @@ pub struct Tree {
     /// files, nested repositories, files made before the rule, and the
     /// directories above all of these.
     pinned: RwLock<HashSet<PathBuf>>,
+    /// The user's files that were hidden or ignored when they were first seen.
+    /// They stay out of sight when the sandbox changes the rules or renames a
+    /// directory above them.
+    concealed: RwLock<HashMap<PathBuf, Place>>,
 }
 
 fn git(directory: &Path, arguments: &[&str]) -> Result<Option<Vec<u8>>> {
@@ -96,11 +100,8 @@ impl Repository {
                 .map(|name| prefix.join(path_from(name)))
                 .collect();
         }
-        let repository = Self {
-            prefix: prefix.to_owned(),
-            general,
-            by_directory: RwLock::default(),
-        };
+        let repository =
+            Self { prefix: prefix.to_owned(), general, by_directory: RwLock::default() };
         Ok((repository, tracked))
     }
 
@@ -131,23 +132,16 @@ impl Repository {
                 Match::None => None,
             })
         };
-        let directories = path
-            .ancestors()
-            .skip(1)
-            .take_while(|directory| directory.starts_with(&self.prefix));
+        let directories =
+            path.ancestors().skip(1).take_while(|directory| directory.starts_with(&self.prefix));
         for directory in directories {
-            if let Some(ignored) = self
-                .rules(root, directory)
-                .and_then(|rules| decision(&rules, directory))
+            if let Some(ignored) =
+                self.rules(root, directory).and_then(|rules| decision(&rules, directory))
             {
                 return ignored;
             }
         }
-        self.general
-            .iter()
-            .rev()
-            .find_map(|rules| decision(rules, &self.prefix))
-            .unwrap_or(false)
+        self.general.iter().rev().find_map(|rules| decision(rules, &self.prefix)).unwrap_or(false)
     }
 }
 
@@ -162,6 +156,7 @@ impl Tree {
             curtain,
             repositories: Vec::new(),
             pinned: RwLock::default(),
+            concealed: RwLock::default(),
         };
         tree.add(Path::new(""))?;
         for path in include {
@@ -181,8 +176,7 @@ impl Tree {
         }
         let (repository, tracked) = Repository::open(&self.root, prefix)?;
         self.repositories.push(repository);
-        self.repositories
-            .sort_by_key(|known| std::cmp::Reverse(known.prefix.components().count()));
+        self.repositories.sort_by_key(|known| std::cmp::Reverse(known.prefix.components().count()));
         self.pin(prefix);
         for path in tracked {
             self.pin(&path);
@@ -197,14 +191,17 @@ impl Tree {
         for entry in entries {
             let entry = entry?;
             let path = directory.join(entry.file_name());
-            if !entry.file_type()?.is_dir() || self.curtain.hides(&path, true) {
-                continue;
-            }
-            if entry.path().join(".git").exists() {
+            let is_directory = entry.file_type()?.is_dir();
+            if is_directory
+                && !self.curtain.hides(&path, true)
+                && entry.path().join(".git").exists()
+            {
                 self.add(&path)?;
             }
-            if self.place(&path, true) == Place::Shared {
-                self.discover(&path)?;
+            match self.place(&path, is_directory) {
+                Place::Shared if is_directory => self.discover(&path)?,
+                Place::Shared => {}
+                place @ (Place::Hidden | Place::Ignored) => self.conceal(&path, place),
             }
         }
         Ok(())
@@ -217,17 +214,11 @@ impl Tree {
 
     /// Repositories relative to the root, outermost first.
     pub fn prefixes(&self) -> Vec<&Path> {
-        self.repositories
-            .iter()
-            .rev()
-            .map(|repository| repository.prefix.as_path())
-            .collect()
+        self.repositories.iter().rev().map(|repository| repository.prefix.as_path()).collect()
     }
 
     fn repository_of(&self, path: &Path) -> Option<&Repository> {
-        self.repositories
-            .iter()
-            .find(|repository| path.starts_with(&repository.prefix))
+        self.repositories.iter().find(|repository| path.starts_with(&repository.prefix))
     }
 
     /// Decides where a path, relative to the root and with real names, is stored.
@@ -235,13 +226,11 @@ impl Tree {
         if self.curtain.hides(path, is_directory) {
             return Place::Hidden;
         }
-        if self
-            .pinned
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(path)
-        {
+        if self.pinned.read().unwrap_or_else(PoisonError::into_inner).contains(path) {
             return Place::Shared;
+        }
+        if let Some(place) = self.concealed_place(path) {
+            return place;
         }
         let Some(repository) = self.repository_of(path) else {
             return Place::Shared;
@@ -256,11 +245,36 @@ impl Tree {
         let ignored = lineage.iter().any(|ancestor| {
             repository.matches(&self.root, ancestor, *ancestor != path || is_directory)
         });
-        if ignored {
-            Place::Ignored
-        } else {
-            Place::Shared
-        }
+        if ignored { Place::Ignored } else { Place::Shared }
+    }
+
+    fn concealed_place(&self, path: &Path) -> Option<Place> {
+        let concealed = self.concealed.read().unwrap_or_else(PoisonError::into_inner);
+        path.ancestors().find_map(|ancestor| concealed.get(ancestor)).copied()
+    }
+
+    /// Keeps a file of the user out of sight from now on.
+    pub fn conceal(&self, path: &Path, place: Place) {
+        self.concealed
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.to_owned(), place);
+    }
+
+    /// Follows the rename of a shared path: what was out of sight stays so,
+    /// and what was shared stays shared.
+    pub fn renamed(&self, from: &Path, to: &Path) {
+        let moved = |path: &PathBuf| path.strip_prefix(from).ok().map(|rest| to.join(rest));
+        let mut concealed = self.concealed.write().unwrap_or_else(PoisonError::into_inner);
+        let below: Vec<_> =
+            concealed.iter().filter_map(|(path, place)| Some((moved(path)?, *place))).collect();
+        concealed.extend(below);
+        drop(concealed);
+        let mut pinned = self.pinned.write().unwrap_or_else(PoisonError::into_inner);
+        let below: Vec<_> = pinned.iter().filter_map(moved).collect();
+        pinned.extend(below);
+        drop(pinned);
+        self.pin(to);
     }
 
     /// Keeps a path shared, whatever the ignore rules say from now on.

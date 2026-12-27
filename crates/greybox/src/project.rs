@@ -35,13 +35,8 @@ pub struct Entry {
 /// # Errors
 /// When no directory from `start` upwards has a configuration.
 pub fn find_root(start: &Path) -> Result<PathBuf> {
-    let start = start
-        .canonicalize()
-        .with_context(|| format!("cannot open {}", start.display()))?;
-    match start
-        .ancestors()
-        .find(|directory| directory.join(CONFIG_FILE).is_file())
-    {
+    let start = start.canonicalize().with_context(|| format!("cannot open {}", start.display()))?;
+    match start.ancestors().find(|directory| directory.join(CONFIG_FILE).is_file()) {
         Some(root) => Ok(root.to_owned()),
         None => bail!(
             "no {CONFIG_FILE} in {} or above it; run `greybox init` in the repository",
@@ -62,18 +57,11 @@ impl Project {
             .with_context(|| format!("cannot read {}", file.display()))?;
         let config = Config::parse(&text).with_context(|| format!("in {}", file.display()))?;
         if config.terms.is_empty() {
-            bail!(
-                "{} has no [[terms]] yet; see `greybox guide config`",
-                file.display()
-            );
+            bail!("{} has no [[terms]] yet; see `greybox guide config`", file.display());
         }
         let lexicon = Lexicon::compile(&config.terms)?;
         let tree = Tree::open(&root, Curtain::new(&config)?, &config.repos.include)?;
-        Ok(Self {
-            config,
-            lexicon,
-            tree,
-        })
+        Ok(Self { config, lexicon, tree })
     }
 
     /// Lists all shared paths, sorted.
@@ -97,10 +85,7 @@ impl Project {
                 if kind.is_dir() {
                     open.push(path.clone());
                 }
-                found.push(Entry {
-                    path,
-                    is_file: kind.is_file(),
-                });
+                found.push(Entry { path, is_file: kind.is_file() });
             }
         }
         found.sort_by(|a, b| a.path.cmp(&b.path));

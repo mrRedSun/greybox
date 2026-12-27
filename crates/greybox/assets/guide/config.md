@@ -7,7 +7,7 @@ It is always hidden from the sandbox. Unknown keys are errors.
 
     [[terms]]
     real = "Acme Cloud"
-    alias = "North Peak"
+    alias = "Norva Peek"
 
 One entry covers letter case and separators: `Acme Cloud`, `acme-cloud`,
 `acme_cloud`, `acmeCloud`, `AcmeCloud`, `ACME_CLOUD`, `acme.cloud`,
@@ -46,7 +46,11 @@ How to choose aliases:
 - As many words as the term. Otherwise some spellings of the term would share
   one alias; `check` reports those that occur.
 - Found nowhere in the repository, not even inside other words.
-- Ordinary for the kind of project, and without a resemblance to the term. The
+- An invented name, not a word of any language. The agent uses ordinary words
+  as such: with the alias `North`, its "northern" comes back as a real name with
+  "ern" at the end.
+- As long as the term, if possible. Formatters align code by width.
+- Plausible for the kind of project, and without a resemblance to the term. The
   pattern "title, colour, noun" for an owner of the same pattern is a hint.
 - With the same first letter as the term. Formatters sort imports by name, and
   an alias from another part of the alphabet makes a formatter move lines

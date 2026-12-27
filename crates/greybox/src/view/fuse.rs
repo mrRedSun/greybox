@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use fuser::{
@@ -79,7 +79,12 @@ impl Adapter {
 
     fn answer_entry(&self, path: io::Result<std::path::PathBuf>, reply: ReplyEntry) {
         match path.and_then(|path| self.introduce(&path)) {
-            Ok((attributes, file)) => reply.entry(&attributes.lifetime, &file, NEW),
+            Ok((attributes, file)) => reply.entry_with_ttls(
+                &attributes.lifetime,
+                &attributes.lifetime.max(NAME_LIFETIME),
+                &file,
+                NEW,
+            ),
             Err(error) => reply.error(error.into()),
         }
     }
@@ -105,6 +110,15 @@ fn wants_write(flags: OpenFlags) -> bool {
         OpenAccMode::O_WRONLY | OpenAccMode::O_RDWR => true,
     }
 }
+
+/// Whether every write goes to the end, wherever that is by then.
+fn appends(flags: OpenFlags) -> bool {
+    let bits = u32::from_ne_bytes(flags.0.to_ne_bytes());
+    rustix::fs::OFlags::from_bits_retain(bits).contains(rustix::fs::OFlags::APPEND)
+}
+
+/// How long a name may be remembered whose attributes may not.
+const NAME_LIFETIME: Duration = Duration::from_secs(1);
 
 impl Filesystem for Adapter {
     fn destroy(&self) {
@@ -137,10 +151,7 @@ impl Filesystem for Adapter {
         } else {
             time_spec(changes.atime).and_then(|last_access| {
                 let last_modification = time_spec(changes.mtime)?;
-                Ok(Some(Timestamps {
-                    last_access,
-                    last_modification,
-                }))
+                Ok(Some(Timestamps { last_access, last_modification }))
             })
         };
         let result = times.and_then(|times| {
@@ -156,11 +167,7 @@ impl Filesystem for Adapter {
     }
 
     fn readlink(&self, _: &Request, ino: INodeNo, reply: ReplyData) {
-        match self
-            .0
-            .path_of(ino.0)
-            .and_then(|path| self.0.link_target(&path))
-        {
+        match self.0.path_of(ino.0).and_then(|path| self.0.link_target(&path)) {
             Ok(target) => reply.data(target.as_os_str().as_encoded_bytes()),
             Err(error) => reply.error(error.into()),
         }
@@ -214,21 +221,11 @@ impl Filesystem for Adapter {
     }
 
     fn unlink(&self, _: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
-        answer(
-            self.0
-                .child(parent.0, name)
-                .and_then(|path| self.0.remove_file(&path)),
-            reply,
-        );
+        answer(self.0.child(parent.0, name).and_then(|path| self.0.remove_file(&path)), reply);
     }
 
     fn rmdir(&self, _: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
-        answer(
-            self.0
-                .child(parent.0, name)
-                .and_then(|path| self.0.remove_directory(&path)),
-            reply,
-        );
+        answer(self.0.child(parent.0, name).and_then(|path| self.0.remove_directory(&path)), reply);
     }
 
     fn symlink(
@@ -290,13 +287,9 @@ impl Filesystem for Adapter {
     }
 
     fn open(&self, _: &Request, ino: INodeNo, flags: OpenFlags, _: bool, reply: ReplyOpen) {
-        match self.0.open(ino.0, wants_write(flags)) {
+        match self.0.open(ino.0, wants_write(flags), appends(flags)) {
             Ok((handle, keep)) => {
-                let flags = if keep {
-                    FopenFlags::FOPEN_KEEP_CACHE
-                } else {
-                    FopenFlags::empty()
-                };
+                let flags = if keep { FopenFlags::FOPEN_KEEP_CACHE } else { FopenFlags::empty() };
                 reply.opened(FileHandle(handle), flags);
             }
             Err(error) => reply.error(error.into()),
@@ -310,21 +303,22 @@ impl Filesystem for Adapter {
         name: &OsStr,
         mode: Mode,
         _: Mode,
-        _: OpenFlags,
+        flags: OpenFlags,
         _: bool,
         _: Owner,
         _: &[SecurityContext<'_>],
         reply: ReplyCreate,
     ) {
         let created = self.0.child(parent.0, name).and_then(|path| {
-            let (inode, handle) = self.0.create(&path, permission_bits(mode))?;
+            let (inode, handle) = self.0.create(&path, permission_bits(mode), appends(flags))?;
             let attributes = self.0.attributes(inode)?;
             Ok((attributes.lifetime, attributes.to_reply(inode)?, handle))
         });
         match created {
             Ok((lifetime, file, handle)) => {
-                reply.created(
+                reply.created_with_ttls(
                     &lifetime,
+                    &lifetime.max(NAME_LIFETIME),
                     &file,
                     NEW,
                     FileHandle(handle),
@@ -346,13 +340,13 @@ impl Filesystem for Adapter {
         _: Option<LockOwner>,
         reply: ReplyData,
     ) {
-        let result = usize::try_from(size)
-            .map_err(io::Error::other)
-            .and_then(|size| match self.0.handle(fh.0)? {
+        let result = usize::try_from(size).map_err(io::Error::other).and_then(|size| {
+            match self.0.handle(fh.0)? {
                 Handle::Document { document, .. } => lock(&document).read(offset, size),
                 Handle::File { file, .. } => read_at(&file, offset, size),
                 Handle::Directory(_) => Err(io::ErrorKind::IsADirectory.into()),
-            });
+            }
+        });
         match result {
             Ok(data) => reply.data(&data),
             Err(error) => reply.error(error.into()),
@@ -366,26 +360,26 @@ impl Filesystem for Adapter {
         fh: FileHandle,
         offset: u64,
         data: &[u8],
-        _: WriteFlags,
+        write_flags: WriteFlags,
         _: OpenFlags,
         _: Option<LockOwner>,
         reply: ReplyWrite,
     ) {
-        let result = self.0.handle(fh.0).and_then(|handle| match handle {
-            Handle::Document { document, .. } => lock(&document).write(offset, data),
-            Handle::File { file, .. } => {
-                std::os::unix::fs::FileExt::write_all_at(&*file, data, offset)
-            }
-            Handle::Directory(_) => Err(io::ErrorKind::IsADirectory.into()),
-        });
+        let cached = write_flags.contains(WriteFlags::FUSE_WRITE_CACHE);
+        let result =
+            self.0.handle(fh.0).and_then(|handle| self.0.write(&handle, offset, data, cached));
         match result.and_then(|()| u32::try_from(data.len()).map_err(io::Error::other)) {
             Ok(size) => reply.written(size),
             Err(error) => reply.error(error.into()),
         }
     }
 
-    fn flush(&self, _: &Request, ino: INodeNo, _: FileHandle, _: LockOwner, reply: ReplyEmpty) {
-        answer(self.0.save_open(ino.0), reply);
+    fn flush(&self, _: &Request, ino: INodeNo, fh: FileHandle, _: LockOwner, reply: ReplyEmpty) {
+        let result = self.0.handle(fh.0).and_then(|handle| match handle {
+            Handle::Document { document, .. } => self.0.save(ino.0, &mut lock(&document)),
+            Handle::File { .. } | Handle::Directory(_) => Ok(()),
+        });
+        answer(result, reply);
     }
 
     fn release(
@@ -448,8 +442,7 @@ impl Filesystem for Adapter {
         };
         let dots = [".", ".."].map(|name| (ino.0, FileType::Directory, OsStr::new(name)));
         let entries = dots.into_iter().chain(
-            list.iter()
-                .map(|entry| (entry.inode, kind_of(entry.kind), entry.name.as_ref())),
+            list.iter().map(|entry| (entry.inode, kind_of(entry.kind), entry.name.as_ref())),
         );
         for (position, (inode, kind, name)) in (1..).zip(entries) {
             if position > offset && reply.add(INodeNo(inode), position, kind, name) {
@@ -501,31 +494,31 @@ fn settings(unmounts_itself: bool) -> Config {
 ///
 /// # Errors
 /// When FUSE is not available or refuses the mount point.
-pub fn mount(view: View, target: &Path) -> Result<BackgroundSession> {
-    let view = Arc::new(view);
+pub fn mount(view: &Arc<View>, target: &Path) -> Result<BackgroundSession> {
     let attempt = |unmounts_itself| {
-        fuser::spawn_mount(
-            Adapter(Arc::clone(&view)),
-            target,
-            &settings(unmounts_itself),
-        )
+        fuser::spawn_mount(Adapter(Arc::clone(view)), target, &settings(unmounts_itself))
     };
-    attempt(true)
+    let session = attempt(true)
         .or_else(|error| {
             // Before fuse3 3.15, only root's mounts can end with a killed
             // process. `release_stale` clears what such a process left.
-            if error.kind() == io::ErrorKind::InvalidInput {
-                attempt(false)
-            } else {
-                Err(error)
-            }
+            if error.kind() == io::ErrorKind::InvalidInput { attempt(false) } else { Err(error) }
         })
         .with_context(|| {
             format!(
                 "cannot mount at {}; FUSE needs /dev/fuse and the fuse3 package",
                 target.display()
             )
-        })
+        })?;
+    let waiting = Arc::downgrade(view);
+    std::thread::spawn(move || {
+        while let Some(view) = waiting.upgrade() {
+            view.save_waiting();
+            drop(view);
+            std::thread::sleep(super::UNSAVED / 2);
+        }
+    });
+    Ok(session)
 }
 
 /// Unmounts a view whose process was killed.
@@ -552,8 +545,5 @@ pub fn release_stale(target: &Path) -> Result<()> {
             .context("cannot start fusermount3")?;
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    bail!(
-        "{} is left from an earlier run and cannot be unmounted",
-        target.display()
-    )
+    bail!("{} is left from an earlier run and cannot be unmounted", target.display())
 }

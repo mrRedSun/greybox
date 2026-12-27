@@ -45,10 +45,7 @@ fn translated_arguments(
         .iter()
         .map(|argument| {
             let shown = location.disguise(lexicon, argument);
-            match lexicon
-                .find_real(shown.as_bytes())
-                .and_then(|found| shown.get(found))
-            {
+            match lexicon.find_real(shown.as_bytes()).and_then(|found| shown.get(found)) {
                 Some(found) => bail!(
                     "the task contains {found:?}, a spelling that no term covers; \
                      rewrite it or add it to the configuration"
@@ -80,9 +77,7 @@ fn wait(child: &mut Child, with_terminal: bool) -> Result<ExitStatus> {
 }
 
 fn exit_code(status: ExitStatus) -> u8 {
-    let code = status
-        .code()
-        .or_else(|| status.signal().map(|signal| 128 + signal));
+    let code = status.code().or_else(|| status.signal().map(|signal| 128 + signal));
     code.and_then(|code| u8::try_from(code).ok()).unwrap_or(1)
 }
 
@@ -104,11 +99,7 @@ impl Streams {
 }
 
 fn stream(translated: bool) -> Stdio {
-    if translated {
-        Stdio::piped()
-    } else {
-        Stdio::inherit()
-    }
+    if translated { Stdio::piped() } else { Stdio::inherit() }
 }
 
 fn converse(
@@ -121,9 +112,7 @@ fn converse(
         let (location, lexicon) = (location.clone(), Arc::clone(lexicon));
         // Not joined: the caller may keep its end open after the agent is done.
         std::thread::spawn(move || {
-            translate(std::io::stdin(), input, |text| {
-                location.disguise(&lexicon, text)
-            })
+            translate(std::io::stdin(), input, |text| location.disguise(&lexicon, text))
         });
     }
     let restore = |text: &str| location.restore(lexicon, text);
@@ -150,26 +139,18 @@ pub fn run(start: &Path, name: &str, command: &[String]) -> Result<u8> {
     let program = walls::find_program(program)?;
     let prepared = Prepared::new(start, name)?;
     let shown = prepared.shown_root();
-    let location = Location {
-        real: prepared.project.tree.root().to_owned(),
-        shown: shown.clone(),
-    };
+    let location = Location { real: prepared.project.tree.root().to_owned(), shown: shown.clone() };
     let lexicon = Arc::new(prepared.project.lexicon.clone());
     let arguments = translated_arguments(arguments, &location, &lexicon)?;
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
-    let logins = Logins::lend(&prepared.project, &home, &prepared.state.home())?;
+    let logins = Logins::lend(&prepared.project, &home, &prepared.state)?;
     let direct = if prepared.project.config.run.direct_ignored {
         prepared.ignored_directories()?
     } else {
         Vec::new()
     };
-    let mut walls = walls::build(
-        &prepared.project,
-        &prepared.state,
-        &shown,
-        &direct,
-        (&program, &arguments),
-    )?;
+    let mut walls =
+        walls::build(&prepared.project, &prepared.state, &shown, &direct, (&program, &arguments))?;
     let view = prepared.state.view();
     let mounted = prepared.mount(&view, shown)?;
 
@@ -186,8 +167,6 @@ pub fn run(start: &Path, name: &str, command: &[String]) -> Result<u8> {
     logins.give_back()?;
     mounted.end()?;
     let code = exit_code(status?);
-    tell(format_args!(
-        "the program ended with {code}; review its work with `greybox verify`"
-    ));
+    tell(format_args!("the program ended with {code}; review its work with `greybox verify`"));
     Ok(code)
 }

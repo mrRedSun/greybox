@@ -11,14 +11,8 @@ use crate::config::Config;
 const ALWAYS_HIDDEN: [&str; 5] = [".git", ".greybox", ".hg", ".svn", ".jj"];
 
 /// Hidden unless the configuration brings them back with a `!` pattern.
-const HIDDEN_BY_DEFAULT: [&str; 6] = [
-    ".env",
-    ".env.*",
-    "!.env.example",
-    "!.env.sample",
-    "!.env.template",
-    "**/skills/greybox",
-];
+const HIDDEN_BY_DEFAULT: [&str; 6] =
+    [".env", ".env.*", "!.env.example", "!.env.sample", "!.env.template", "**/skills/greybox"];
 
 /// Why the visibility rules could not be built.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -42,11 +36,7 @@ impl Curtain {
     /// # Errors
     /// When a pattern is malformed.
     pub fn new(config: &Config) -> Result<Self, CurtainError> {
-        let skills = config
-            .skills
-            .hide
-            .iter()
-            .map(|name| format!("**/skills/{name}"));
+        let skills = config.skills.hide.iter().map(|name| format!("**/skills/{name}"));
         let patterns = HIDDEN_BY_DEFAULT
             .iter()
             .map(|pattern| (*pattern).to_owned())
@@ -60,10 +50,9 @@ impl Curtain {
             };
             builder.add_line(None, &pattern).map_err(failed)?;
         }
-        let patterns = builder.build().map_err(|error| CurtainError {
-            pattern: String::new(),
-            reason: error.to_string(),
-        })?;
+        let patterns = builder
+            .build()
+            .map_err(|error| CurtainError { pattern: String::new(), reason: error.to_string() })?;
         Ok(Self { patterns })
     }
 
@@ -71,18 +60,13 @@ impl Curtain {
     /// itself or through a directory above it.
     #[must_use]
     pub fn hides(&self, path: &Path, is_directory: bool) -> bool {
-        let always = path.components().any(|part| {
-            ALWAYS_HIDDEN
-                .iter()
-                .any(|name| part.as_os_str() == OsStr::new(name))
-        });
+        let always = path
+            .components()
+            .any(|part| ALWAYS_HIDDEN.iter().any(|name| part.as_os_str() == OsStr::new(name)));
         always
             || (!path.as_os_str().is_empty()
                 && !path.has_root()
-                && self
-                    .patterns
-                    .matched_path_or_any_parents(path, is_directory)
-                    .is_ignore())
+                && self.patterns.matched_path_or_any_parents(path, is_directory).is_ignore())
     }
 }
 
@@ -119,12 +103,7 @@ mod tests {
     #[test]
     fn repository_metadata_is_hidden_at_every_depth() {
         let curtain = curtain("[files]\nhide = [\"!.git\"]");
-        for path in [
-            ".git",
-            ".git/config",
-            "lib/sub/.git",
-            ".greybox/config.toml",
-        ] {
+        for path in [".git", ".git/config", "lib/sub/.git", ".greybox/config.toml"] {
             assert!(curtain.hides(Path::new(path), false), "{path}");
         }
         assert!(!curtain.hides(Path::new(".gitignore"), false));

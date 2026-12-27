@@ -56,10 +56,7 @@ impl fmt::Display for Finding {
                 write!(f, ": {place}the spelling {found:?} is not covered")
             }
             ConflictKind::Irreversible => {
-                write!(
-                    f,
-                    ": {place}does not translate back to the original; terms overlap here"
-                )
+                write!(f, ": {place}does not translate back to the original; terms overlap here")
             }
         }
     }
@@ -81,11 +78,7 @@ pub struct Report {
 }
 
 fn name_findings(project: &Project, entry: &Entry) -> Vec<Finding> {
-    let finding = |problem| Finding {
-        path: entry.path.clone(),
-        line: None,
-        problem,
-    };
+    let finding = |problem| Finding { path: entry.path.clone(), line: None, problem };
     let Some(name) = entry.path.file_name() else {
         return Vec::new();
     };
@@ -93,10 +86,7 @@ fn name_findings(project: &Project, entry: &Entry) -> Vec<Finding> {
         || vec![finding(Problem::NameNotText)],
         |name| {
             let conflicts = project.lexicon.audit(name);
-            conflicts
-                .into_iter()
-                .map(|conflict| finding(Problem::Name(conflict.kind)))
-                .collect()
+            conflicts.into_iter().map(|conflict| finding(Problem::Name(conflict.kind))).collect()
         },
     )
 }
@@ -104,23 +94,14 @@ fn name_findings(project: &Project, entry: &Entry) -> Vec<Finding> {
 fn check_file(project: &Project, path: &Path, report: &mut Report) -> Result<()> {
     let absolute = project.tree.root().join(path);
     let replaced = |path: &Path| {
-        project
-            .config
-            .files
-            .replace
-            .iter()
-            .any(|replacement| Path::new(&replacement.path) == path)
+        project.config.files.replace.iter().any(|replacement| Path::new(&replacement.path) == path)
     };
     if replaced(path) {
         return Ok(());
     }
     let inspection = File::open(&absolute)
         .and_then(|mut file| {
-            inspect(
-                &mut file,
-                &project.lexicon,
-                project.config.files.max_text_bytes,
-            )
+            inspect(&mut file, &project.lexicon, project.config.files.max_text_bytes)
         })
         .with_context(|| format!("cannot read {}", absolute.display()))?;
     match inspection {
@@ -134,15 +115,11 @@ fn check_file(project: &Project, path: &Path, report: &mut Report) -> Result<()>
                     .map(|(line, found)| format!("{}:{line}: {found:?}", path.display())),
             );
             let conflicts = project.lexicon.audit(&text);
-            report.findings.extend(
-                conflicts
-                    .into_iter()
-                    .map(|Conflict { line, kind }| Finding {
-                        path: path.to_owned(),
-                        line: Some(line),
-                        problem: Problem::Text(kind),
-                    }),
-            );
+            report.findings.extend(conflicts.into_iter().map(|Conflict { line, kind }| Finding {
+                path: path.to_owned(),
+                line: Some(line),
+                problem: Problem::Text(kind),
+            }));
         }
         Inspection::Telling => report.hidden.push(path.to_owned()),
         Inspection::Plain => {
@@ -190,9 +167,7 @@ fn same_names(project: &Project, entries: &[Entry]) -> Vec<Finding> {
 /// When a file cannot be read.
 pub fn check(project: &Project) -> Result<Report> {
     let entries = project.entries()?;
-    let threads = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(8);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(8);
     let share = entries.len().div_ceil(threads).max(1);
     let parts: Vec<Result<Report>> = std::thread::scope(|scope| {
         let workers: Vec<_> = entries
@@ -201,17 +176,10 @@ pub fn check(project: &Project) -> Result<Report> {
             .collect();
         workers
             .into_iter()
-            .map(|worker| {
-                worker
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-            })
+            .map(|worker| worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
             .collect()
     });
-    let mut total = Report {
-        findings: same_names(project, &entries),
-        ..Report::default()
-    };
+    let mut total = Report { findings: same_names(project, &entries), ..Report::default() };
     for part in parts {
         let part = part?;
         total.findings.extend(part.findings);
@@ -237,10 +205,7 @@ fn print_list(title: &str, lines: &[String]) {
 }
 
 fn names(paths: &[PathBuf]) -> Vec<String> {
-    paths
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect()
+    paths.iter().map(|path| path.display().to_string()).collect()
 }
 
 /// Prints a report for people and agents.
@@ -251,16 +216,9 @@ pub fn print(project: &Project, report: &Report) {
         "{} text files in {} {}",
         report.text_files,
         repositories.len(),
-        if repositories.len() == 1 {
-            "repository"
-        } else {
-            "repositories"
-        }
+        if repositories.len() == 1 { "repository" } else { "repositories" }
     ));
-    for prefix in repositories
-        .iter()
-        .filter(|prefix| !prefix.as_os_str().is_empty())
-    {
+    for prefix in repositories.iter().filter(|prefix| !prefix.as_os_str().is_empty()) {
         say(format_args!("  nested repository: {}", prefix.display()));
     }
     print_list(
@@ -295,9 +253,6 @@ No images or archives to look at.");
         say(format_args!("  {finding}"));
     }
     if report.findings.len() > MOST {
-        say(format_args!(
-            "  ... and {} more",
-            report.findings.len() - MOST
-        ));
+        say(format_args!("  ... and {} more", report.findings.len() - MOST));
     }
 }

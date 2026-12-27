@@ -51,11 +51,7 @@ pub fn inspect(file: &mut File, lexicon: &Lexicon, max_text: u64) -> io::Result<
             Content::Opaque => {}
         }
     }
-    Ok(if tells(file, lexicon)? {
-        Inspection::Telling
-    } else {
-        Inspection::Plain
-    })
+    Ok(if tells(file, lexicon)? { Inspection::Telling } else { Inspection::Plain })
 }
 
 #[cfg(test)]
@@ -68,19 +64,12 @@ mod tests {
 
     #[test]
     fn a_term_across_two_chunks_is_found() {
-        let spec = TermSpec {
-            real: "Dyson".into(),
-            alias: "Myson".into(),
-            exact: false,
-        };
+        let spec = TermSpec { real: "Dyson".into(), alias: "Myson".into(), exact: false };
         let lexicon = Lexicon::compile(&[spec]).unwrap();
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(&vec![0; CHUNK - 2]).unwrap();
         assert_eq!(inspect(&mut file, &lexicon, 10).unwrap(), Inspection::Plain);
         file.write_all(b"Dyson").unwrap();
-        assert_eq!(
-            inspect(&mut file, &lexicon, 10).unwrap(),
-            Inspection::Telling
-        );
+        assert_eq!(inspect(&mut file, &lexicon, 10).unwrap(), Inspection::Telling);
     }
 }

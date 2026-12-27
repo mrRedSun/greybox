@@ -37,13 +37,7 @@ use crate::project::Project;
 )]
 struct Cli {
     /// Directory in the repository to work on
-    #[arg(
-        short = 'C',
-        long,
-        global = true,
-        default_value = ".",
-        value_name = "DIR"
-    )]
+    #[arg(short = 'C', long, global = true, default_value = ".", value_name = "DIR")]
     root: PathBuf,
     #[command(subcommand)]
     command: Command,
