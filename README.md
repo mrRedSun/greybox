@@ -34,6 +34,9 @@ checks its checksum, and installs to `~/.local/bin`. Set `GREYBOX_VERSION` or
 sudo apt install git bubblewrap fuse3 xdg-dbus-proxy
 ```
 
+Ubuntu 24.04 and later do not let bubblewrap create a sandbox at first. greybox
+then shows the command that allows it, which you run once.
+
 macOS is [planned](https://github.com/mrRedSun/greybox/issues/5).
 
 ## Use
