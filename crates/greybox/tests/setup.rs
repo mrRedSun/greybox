@@ -33,7 +33,7 @@ fn check_names_file_and_line_of_each_conflict() {
         "✗ Alias \"Muxon\" is already used here, 2 times\n    clones/src/note.txt:2\n    muxon.txt (file name)\n",
         "Choose another alias for \"Quxon\". Not used here: ",
         "✗ Spelling \"QuXon\" is not covered, once\n    odd.txt:1\n",
-        "      [[terms]]\n      real = \"QuXon\"\n      alias = \"MuXon\"\n      exact = true\n",
+        "      [[terms]]\n      real = \"QuXon\"\n      alias = \"Q",
         "same name as muxon.txt\n    quxon.txt (file name)\n",
         "3 problems to settle",
     ] {
@@ -146,6 +146,22 @@ fn what_check_proposes_settles_the_problem() {
     let shown = check(1);
     let proposals = shown.split("Not used here: ").nth(1).unwrap();
     assert!(!proposals.lines().next().unwrap().contains(&alias), "{shown}");
+}
+
+#[test]
+fn all_proposals_of_one_run_fit_together() {
+    let sample = Sample::new();
+    write(&sample.root(), "odd.txt", "QuXon QUxon quxoN\nBox\n");
+    let config = |text: &str| write(&sample.root(), ".greybox/config.toml", text);
+    config("[[terms]]\nreal = \"Quxon\"\nalias = \"Box\"\n");
+    let shown = text(&sample.greybox(&["check"]).assert().code(1).get_output().stdout.clone());
+    let proposal = shown.split("Not used here: ").nth(1).unwrap_or_else(|| panic!("{shown}"));
+    let alias = proposal.split([',', '\n']).next().unwrap();
+    let entries: Vec<&str> = shown.lines().filter_map(|line| line.strip_prefix("      ")).collect();
+    assert_eq!(entries.len(), 12, "{shown}");
+    let entries = entries.join("\n");
+    config(&format!("[[terms]]\nreal = \"Quxon\"\nalias = \"{alias}\"\n{entries}\n"));
+    sample.greybox(&["check"]).assert().success();
 }
 
 #[test]

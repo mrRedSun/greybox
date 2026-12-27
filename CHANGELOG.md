@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (2026-12-28)
+
+- The entry that `greybox check` proposes for a spelling settles it also when the alias is short, and together with the other proposals.
+
 ## 0.2.0 (2026-12-28)
 
 - The output is easier to read: one block for each problem, with colours on a terminal, the places by file, and what to do.

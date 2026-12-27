@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use aho_corasick::AhoCorasick;
 
 use crate::forms::{needles, words};
-use crate::lexicon::{TermSpec, problems};
+use crate::lexicon::{Lexicon, TermSpec, problems};
 
 /// How many aliases are tried for one term.
 const ATTEMPTS: u64 = 24;
@@ -119,6 +119,26 @@ pub fn alias_candidates(specs: &[TermSpec], real: &str) -> Vec<String> {
     found
 }
 
+/// An alias and its variants with one letter in the other case, for a spelling
+/// whose own pattern does not fit into a shorter alias.
+fn variants(alias: &str) -> impl Iterator<Item = String> + '_ {
+    let other = |letter: char| -> Vec<char> {
+        if letter.is_uppercase() {
+            letter.to_lowercase().collect()
+        } else {
+            letter.to_uppercase().collect()
+        }
+    };
+    let changed = move |position: usize| -> String {
+        let letters = alias.chars().enumerate();
+        letters
+            .flat_map(|(at, letter)| if at == position { other(letter) } else { vec![letter] })
+            .collect()
+    };
+    let last_first = (0..alias.chars().count()).rev();
+    std::iter::once(alias.to_owned()).chain(last_first.map(changed))
+}
+
 /// The entry that covers a spelling `found` of one of the terms.
 #[must_use]
 pub fn entry_for_spelling(specs: &[TermSpec], found: &str) -> Option<TermSpec> {
@@ -126,8 +146,21 @@ pub fn entry_for_spelling(specs: &[TermSpec], found: &str) -> Option<TermSpec> {
     let (old, new) = (lower_words(&term.real), lower_words(&term.alias));
     let alias = exchanged(found, &old, &new)
         .or_else(|| exchanged(found, &[old.concat()], &[new.concat()]))?;
-    let entry = TermSpec { real: found.to_owned(), alias, exact: true };
-    adds_no_problem(specs, &entry).then_some(entry)
+    // The entry must not take the alias of an ordinary spelling either.
+    let ordinary: Vec<String> = specs.iter().flat_map(TermSpec::spellings).collect();
+    let ordinary = ordinary.join("\n");
+    let conflicts = |specs: &[TermSpec], text: &str| {
+        let lexicon = Lexicon::compile(&Lexicon::sound(specs));
+        lexicon.map_or(usize::MAX, |lexicon| lexicon.audit(text).len())
+    };
+    let known = conflicts(specs, &ordinary);
+    variants(&alias)
+        .map(|alias| TermSpec { real: found.to_owned(), alias, exact: true })
+        .filter(|entry| adds_no_problem(specs, entry))
+        .find(|entry| {
+            let all = [specs, std::slice::from_ref(entry)].concat();
+            conflicts(&all, found) == 0 && conflicts(&all, &ordinary) <= known
+        })
 }
 
 fn is_spelling(term: &str, exact: bool, found: &str) -> bool {
@@ -228,6 +261,17 @@ mod tests {
             assert_eq!(Lexicon::compile(&all).unwrap().audit(found), Vec::new());
         }
         assert_eq!(entry_for_spelling(&terms, "other"), None);
+    }
+
+    #[test]
+    fn spellings_get_different_aliases_even_if_the_alias_is_short() {
+        let mut terms = vec![spec("Rocketpay", "Norv")];
+        let spellings = ["RocketPay", "ROCKETpay", "rocketPay", "RocketpaY"];
+        for found in spellings {
+            terms.push(entry_for_spelling(&terms, found).unwrap());
+        }
+        let text = format!("Rocketpay rocketpay ROCKETPAY {}", spellings.join(" "));
+        assert_eq!(Lexicon::compile(&terms).unwrap().audit(&text), Vec::new());
     }
 
     #[test]
