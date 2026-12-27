@@ -116,6 +116,35 @@ struct Adviser<'a> {
     project: &'a Project,
     stage: Stage,
     free: HashMap<String, Vec<String>>,
+    /// The missing entries by spelling. They fit together.
+    entries: HashMap<String, TermSpec>,
+}
+
+/// The terms as they are after the first proposals for aliases were accepted.
+fn renamed(terms: &[TermSpec], free: &HashMap<String, Vec<String>>) -> Vec<TermSpec> {
+    let alias = |term: &TermSpec| free.get(&term.real).and_then(|aliases| aliases.first()).cloned();
+    terms
+        .iter()
+        .map(|term| TermSpec {
+            alias: alias(term).unwrap_or_else(|| term.alias.clone()),
+            ..term.clone()
+        })
+        .collect()
+}
+
+/// An entry for each spelling. Each one takes the others into account.
+fn entries<'a>(
+    mut terms: Vec<TermSpec>,
+    spellings: impl Iterator<Item = &'a String>,
+) -> HashMap<String, TermSpec> {
+    let mut made = HashMap::new();
+    for spelling in spellings {
+        if let Some(entry) = entry_for_spelling(&terms, spelling) {
+            terms.push(entry.clone());
+            made.insert(spelling.clone(), entry);
+        }
+    }
+    made
 }
 
 impl Adviser<'_> {
@@ -140,9 +169,9 @@ impl Adviser<'_> {
             },
             Matter::Uncovered(found) => {
                 let block = bad(format!("Spelling {found:?} is not covered, {}", times(count)));
-                match entry_for_spelling(&self.project.config.terms, found) {
+                match self.entries.get(found) {
                     Some(term) => block
-                        .advice(format!("Add to {CONFIG_FILE}:\n{}", bright_lines(&entry(&term)))),
+                        .advice(format!("Add to {CONFIG_FILE}:\n{}", bright_lines(&entry(term)))),
                     None => block.advice("Add it as a term of its own, with exact = true."),
                 }
             }
@@ -203,7 +232,16 @@ pub fn blocks(
         | Matter::NothingToReplace => None,
     });
     let free = free_aliases(project, &project.config.terms, &in_need.collect())?;
-    let adviser = Adviser { project, stage, free };
+    let spellings = matters.keys().filter_map(|matter| match matter {
+        Matter::Uncovered(found) => Some(found),
+        Matter::Taken { .. }
+        | Matter::Collision { .. }
+        | Matter::SameName(_)
+        | Matter::NameNotText
+        | Matter::NothingToReplace => None,
+    });
+    let entries = entries(renamed(&project.config.terms, &free), spellings);
+    let adviser = Adviser { project, stage, free, entries };
     Ok(matters
         .iter()
         .map(|(matter, spots)| adviser.block(matter, spots.len()).lines(listed(spots, extent)))

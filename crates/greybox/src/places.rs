@@ -103,7 +103,8 @@ pub fn shortened(
         Extent::Summary if count > MOST_FILES + 1 => MOST_FILES,
         Extent::Summary | Extent::Everything => count,
     };
-    let left = (count > most).then(|| faint(format_args!("... and {} more {what}", count - most)));
+    let left = (count > most)
+        .then(|| faint(format_args!("... and {} more {what}; --all lists them", count - most)));
     lines.take(most).chain(left).collect()
 }
 
@@ -138,7 +139,10 @@ mod tests {
 
         let many: Vec<Spot> = (10..30).map(|number| place(&format!("f{number}"), 1)).collect();
         let short = plain(&many, Extent::Summary);
-        assert_eq!((short.len(), short.last().unwrap().as_str()), (9, "... and 12 more files"));
+        assert_eq!(
+            (short.len(), short.last().unwrap().as_str()),
+            (9, "... and 12 more files; --all lists them")
+        );
         assert_eq!(plain(&many, Extent::Everything).len(), 20);
     }
 }

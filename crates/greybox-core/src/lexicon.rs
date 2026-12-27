@@ -27,6 +27,12 @@ impl TermSpec {
         if self.exact { Vec::new() } else { forms::paired(&self.real, &self.alias) }
     }
 
+    /// Every spelling of the real term that this entry covers.
+    pub(crate) fn spellings(&self) -> Vec<String> {
+        let derived = self.pairs().into_iter().map(|(real, _)| real);
+        std::iter::once(self.real.clone()).chain(derived).collect()
+    }
+
     /// Whether a text with this term in it would tell the term.
     fn occurs_in(&self, text: &str) -> bool {
         let lower = text.to_lowercase();

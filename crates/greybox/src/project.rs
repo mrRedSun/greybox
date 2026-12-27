@@ -81,7 +81,8 @@ impl Project {
             })
             .ok()
             // Without all rules, hidden files would be searched as well.
-            .filter(|_| faults.is_empty());
+            // A missing alias says nothing about them.
+            .filter(|_| faults.iter().all(|fault| fault.needs_alias().is_some()));
         let terms = config.terms.clone();
         let lexicon = Lexicon::compile(&terms).or_else(|errors| {
             faults.extend(errors.iter().map(|error| Fault::of_term(&text, &terms, error)));

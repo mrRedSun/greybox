@@ -33,7 +33,7 @@ fn check_names_file_and_line_of_each_conflict() {
         "✗ Alias \"Muxon\" is already used here, 2 times\n    clones/src/note.txt:2\n    muxon.txt (file name)\n",
         "Choose another alias for \"Quxon\". Not used here: ",
         "✗ Spelling \"QuXon\" is not covered, once\n    odd.txt:1\n",
-        "      [[terms]]\n      real = \"QuXon\"\n      alias = \"MuXon\"\n      exact = true\n",
+        "      [[terms]]\n      real = \"QuXon\"\n      alias = \"Q",
         "same name as muxon.txt\n    quxon.txt (file name)\n",
         "3 problems to settle",
     ] {
@@ -127,7 +127,7 @@ fn what_check_proposes_settles_the_problem() {
     // With only the real name, aliases are proposed.
     config("[[terms]]\nreal = \"Quxon\"\n");
     let shown = check(2);
-    let proposal = shown.split("For example: ").nth(1).unwrap_or_else(|| panic!("{shown}"));
+    let proposal = shown.split("Not used here: ").nth(1).unwrap_or_else(|| panic!("{shown}"));
     let alias = proposal.split([',', '\n']).next().unwrap().to_owned();
     let term = format!("[[terms]]\nreal = \"Quxon\"\nalias = \"{alias}\"\n");
     config(&term);
@@ -149,6 +149,22 @@ fn what_check_proposes_settles_the_problem() {
 }
 
 #[test]
+fn all_proposals_of_one_run_fit_together() {
+    let sample = Sample::new();
+    write(&sample.root(), "odd.txt", "QuXon QUxon quxoN\nBox\n");
+    let config = |text: &str| write(&sample.root(), ".greybox/config.toml", text);
+    config("[[terms]]\nreal = \"Quxon\"\nalias = \"Box\"\n");
+    let shown = text(&sample.greybox(&["check"]).assert().code(1).get_output().stdout.clone());
+    let proposal = shown.split("Not used here: ").nth(1).unwrap_or_else(|| panic!("{shown}"));
+    let alias = proposal.split([',', '\n']).next().unwrap();
+    let entries: Vec<&str> = shown.lines().filter_map(|line| line.strip_prefix("      ")).collect();
+    assert_eq!(entries.len(), 12, "{shown}");
+    let entries = entries.join("\n");
+    config(&format!("[[terms]]\nreal = \"Quxon\"\nalias = \"{alias}\"\n{entries}\n"));
+    sample.greybox(&["check"]).assert().success();
+}
+
+#[test]
 fn check_can_list_every_place() {
     let sample = Sample::new();
     for number in 10..30 {
@@ -158,6 +174,9 @@ fn check_can_list_every_place() {
         text(&sample.greybox(arguments).assert().code(1).get_output().stdout.clone())
     };
     let short = check(&["check"]);
-    assert!(short.contains("notes/17.md:1\n    ... and 12 more files\n"), "{short}");
+    assert!(
+        short.contains("notes/17.md:1\n    ... and 12 more files; --all lists them\n"),
+        "{short}"
+    );
     assert!(check(&["check", "--all"]).contains("notes/29.md:1\n"));
 }
