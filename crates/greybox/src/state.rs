@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail};
 
-use crate::out::tell;
+use crate::out::{Tone, tell};
 
 /// The directories of one sandbox.
 #[derive(Debug, Clone)]
@@ -166,7 +166,7 @@ impl Journal {
     pub fn note(&self, line: &str) {
         let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         if let Err(error) = writeln!(file, "{line}") {
-            tell(format_args!("cannot write the journal ({error}): {line}"));
+            tell(Tone::Look, format_args!("cannot write the journal ({error}): {line}"));
         }
     }
 }

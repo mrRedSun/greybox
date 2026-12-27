@@ -3,7 +3,7 @@
 const SEPARATORS: [&str; 5] = ["", " ", "-", "_", "."];
 
 /// Splits a term into words at separators and at lower-to-upper case changes.
-fn words(term: &str) -> Vec<String> {
+pub(crate) fn words(term: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut previous_lower = false;

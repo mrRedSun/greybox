@@ -5,27 +5,30 @@
 It exits with 0 when the mapping held, and with 1 when something needs a look:
 
 - **Uncommitted changes** for each repository, submodules and clones included.
-  This list alone is not a problem. Files that were hidden from the sandbox,
-  such as the configuration, are listed apart.
-- **The mapping does not hold here**: an alias is left in a real file, because
-  the agent split or abbreviated it; put the real name there. Or a file that
-  `files.replace` lists has moved; correct its path in the configuration.
-- **Something that resembles an alias**: the agent wrote an exact alias with
-  another separator or letter case, such as `test_nrt_pro` for `nrt-`.
-- **A real term inside a longer word**: the agent wrote an ordinary word that
-  contains an alias, and it was translated. Restore the word.
-- **Changed binary or large files that contain an alias**: these are never
-  translated. Generate the file again in the checkout.
+  This list alone is not a problem. Files that were hidden from the agent, such
+  as the configuration, are listed apart.
+- **Alias ... is left in real files**: the agent split or abbreviated it. Put the
+  real name there.
+- **files.replace names files that do not exist**: such a file has moved. Correct
+  its path in the configuration.
+- **New lines have something that resembles an alias**: the agent wrote an exact
+  alias with another separator or letter case, such as `test_nrt_pro` for `nrt-`.
+- **New lines have a real name inside a longer word**: the agent wrote an ordinary
+  word that contains an alias, and it was translated. Restore the word.
+- **An alias is left in binary or large files**: these are never translated.
+  Generate the file again in the checkout.
 - **Noted during the last run**: for example, the agent wrote a real term. Each
   `run` and `mount` starts these notes anew, so verify before you start another.
   If you and the agent saved a file at the same moment, the note says where the
   other version is. `greybox clean` waits until you have dealt with it.
-- **A real term occurs in the sandbox**: read the file. Either the agent
+- **A real name is in files of the sandbox**: read the file. Either the agent
   guessed the name, or something told it. Find out what, and extend the
   configuration before the next run. Short terms can also match by chance.
   Downloaded packages are not searched.
-- **Made at a hidden path**: such files did not reach the checkout. Copy what
+- **Made at hidden paths**: such files did not reach the checkout. Copy what
   you need by hand.
+
+Long lists are shortened; `greybox verify --all` shows them in full.
 
 `verify` cannot find an alias that the agent changed: "Muxons", "MUXN", an
 acronym or a pun. Therefore continue:

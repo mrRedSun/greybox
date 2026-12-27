@@ -67,8 +67,12 @@ fn parse<T: DeserializeOwned>(table: DeTable<'_>, span: Range<usize>) -> Result<
 }
 
 impl Reader<'_> {
+    fn line(&self, offset: usize) -> usize {
+        self.text.bytes().take(offset).filter(|byte| *byte == b'\n').count() + 1
+    }
+
     fn complain(&mut self, offset: usize, message: impl Into<String>) {
-        let line = self.text.bytes().take(offset).filter(|byte| *byte == b'\n').count() + 1;
+        let line = self.line(offset);
         let error = ConfigError::Syntax { line, message: message.into() };
         if !self.errors.contains(&error) {
             self.errors.push(error);
@@ -79,7 +83,7 @@ impl Reader<'_> {
         let plain = error
             .message()
             .replace("expected a sequence", "expected a list in square brackets")
-            .replace("basic string", "text in quotes");
+            .replace("invalid basic string, expected `\"`", "the closing quote is missing");
         self.complain(error.span().map_or(span.start, |span| span.start), plain);
     }
 
@@ -115,13 +119,17 @@ impl Reader<'_> {
             self.complain(value.span().start, BRACKETS);
             return None;
         };
-        for key in ["real", "alias"] {
-            if is_intact && !table.contains_key(key) {
-                self.complain(value.span().start, format!("this term has no `{key}`"));
-            }
+        let start = value.span().start;
+        if is_intact && !table.contains_key("real") {
+            self.complain(start, "this term has no `real`");
         }
         let Draft { real, alias, exact } = self.table(value);
-        Some(TermSpec { real: real?, alias: alias?, exact })
+        let real = real?;
+        if is_intact && !table.contains_key("alias") {
+            let line = self.line(start);
+            self.errors.push(ConfigError::NoAlias { line, real: real.clone() });
+        }
+        Some(TermSpec { real, alias: alias?, exact })
     }
 
     fn terms(&mut self, terms: &DeArray<'_>, syntax: &[Error]) -> Vec<TermSpec> {
@@ -182,7 +190,7 @@ pub(crate) fn read(text: &str) -> (Config, Vec<ConfigError>) {
         }
     }
     let line = |error: &ConfigError| match error {
-        ConfigError::Syntax { line, .. } => *line,
+        ConfigError::Syntax { line, .. } | ConfigError::NoAlias { line, .. } => *line,
         ConfigError::OutsideRepository { .. } | ConfigError::OutsideHome { .. } => usize::MAX,
     };
     reader.errors.sort_by_key(line);

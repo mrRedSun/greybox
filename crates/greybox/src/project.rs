@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use greybox_core::{Config, Curtain, Lexicon};
 
+use crate::faults::{Fault, Faulty};
 use crate::tree::{Place, Tree};
 
 /// The configuration file, relative to the repository.
@@ -27,12 +28,7 @@ pub enum Draft {
     /// It can be used.
     Ready(Project),
     /// It has to be corrected.
-    Faulty {
-        /// All problems, one line each.
-        problems: Vec<String>,
-        /// The project with the terms that are right, if only terms are wrong.
-        readable: Option<Project>,
-    },
+    Faulty(Faulty),
 }
 
 /// A shared path and what it is.
@@ -71,23 +67,25 @@ impl Project {
         let text = std::fs::read_to_string(&file)
             .with_context(|| format!("cannot read {}", file.display()))?;
         let (config, errors) = Config::read(&text);
-        let mut problems: Vec<String> = errors.iter().map(ToString::to_string).collect();
-        if config.terms.is_empty() && problems.is_empty() {
-            problems.push("there are no [[terms]] yet; see `greybox guide config`".to_owned());
+        let mut faults: Vec<Fault> =
+            errors.iter().map(|error| Fault::of_config(&text, error)).collect();
+        if config.terms.is_empty() && faults.is_empty() {
+            faults.push(Fault::no_terms());
         }
-        let strangers =
-            config.repos.include.iter().filter(|path| !root.join(path).join(".git").exists());
-        problems
-            .extend(strangers.map(|path| format!("repos.include: {path:?} is not a repository")));
-        let curtain = Curtain::new(&config);
-        let curtain = curtain
-            .map_err(|errors| problems.extend(errors.iter().map(ToString::to_string)))
+        let include = config.repos.include.iter();
+        let strangers = include.filter(|path| !root.join(path).join(".git").exists());
+        faults.extend(strangers.map(|path| Fault::no_repository(&text, path)));
+        let curtain = Curtain::new(&config)
+            .map_err(|errors| {
+                faults.extend(errors.iter().map(|error| Fault::of_pattern(&text, error)));
+            })
             .ok()
             // Without all rules, hidden files would be searched as well.
-            .filter(|_| problems.is_empty());
-        let lexicon = Lexicon::compile(&config.terms).or_else(|errors| {
-            problems.extend(errors.iter().map(ToString::to_string));
-            Lexicon::compile(&Lexicon::sound(&config.terms))
+            .filter(|_| faults.is_empty());
+        let terms = config.terms.clone();
+        let lexicon = Lexicon::compile(&terms).or_else(|errors| {
+            faults.extend(errors.iter().map(|error| Fault::of_term(&text, &terms, error)));
+            Lexicon::compile(&Lexicon::sound(&terms))
         });
         let project = match (curtain, lexicon) {
             (Some(curtain), Ok(lexicon)) => {
@@ -97,8 +95,8 @@ impl Project {
             (None, _) | (_, Err(_)) => None,
         };
         Ok(match project {
-            Some(project) if problems.is_empty() => Draft::Ready(project),
-            readable => Draft::Faulty { problems, readable },
+            Some(project) if faults.is_empty() => Draft::Ready(project),
+            readable => Draft::Faulty(Faulty { faults, terms, readable }),
         })
     }
 
@@ -109,8 +107,12 @@ impl Project {
     pub fn load(start: &Path) -> Result<Self> {
         match Self::draft(start)? {
             Draft::Ready(project) => Ok(project),
-            Draft::Faulty { problems, .. } => {
-                bail!("{CONFIG_FILE} has to be corrected:\n  {}", problems.join("\n  "))
+            Draft::Faulty(Faulty { faults, .. }) => {
+                let faults: Vec<String> = faults.iter().map(Fault::summary).collect();
+                bail!(
+                    "{CONFIG_FILE} has to be corrected; `greybox check` says how:\n  {}",
+                    faults.join("\n  ")
+                )
             }
         }
     }

@@ -12,7 +12,8 @@ use fuser::BackgroundSession;
 use crate::check;
 use crate::content::{Inspection, inspect};
 use crate::names::{self, Location};
-use crate::out::{say, tell};
+use crate::out::{Tone, bright, say, tell};
+use crate::places::Extent;
 use crate::project::Project;
 use crate::state::{Journal, Lock, State};
 use crate::tree::Place;
@@ -63,7 +64,7 @@ impl Prepared {
         let project = Project::load(start)?;
         let report = check::check(&project)?;
         if !report.findings.is_empty() {
-            check::print(&project, &report);
+            check::print(&project, &report, Extent::Summary)?;
             bail!("the mapping is not safe to use yet; see the problems above");
         }
         let state = State::locate(project.tree.root(), name)?;
@@ -78,7 +79,7 @@ impl Prepared {
             let real = Path::new(path.trim_end_matches('/'));
             let source = self.project.tree.root().join(real);
             let Ok(metadata) = source.symlink_metadata() else {
-                tell(format_args!("files.seed: {path} does not exist, skipped"));
+                tell(Tone::Look, format_args!("files.seed: {path} does not exist, skipped"));
                 continue;
             };
             if self.project.tree.place(real, metadata.is_dir()) == Place::Shared {
@@ -104,7 +105,8 @@ impl Prepared {
 
     fn copy(&self, source: &Path, target: &Path) -> Result<()> {
         let lexicon = &self.project.lexicon;
-        let skipped = || tell(format_args!("files.seed: {} left out", source.display()));
+        let skipped =
+            || tell(Tone::Look, format_args!("files.seed: {} left out", source.display()));
         let metadata = source.symlink_metadata()?;
         if metadata.is_dir() {
             std::fs::create_dir(target)?;
@@ -233,8 +235,11 @@ pub fn mount_until_stopped(start: &Path, name: &str, target: Option<&Path>) -> R
         bail!("the mount point must lie outside the repository");
     }
     let mounted = prepared.mount(&target, target.clone())?;
-    say(format_args!("Mounted at {}", target.display()));
-    say(format_args!("This is a translated folder, without isolation. Stop with Ctrl-C."));
+    say(Tone::Good.marked(&format!("Mounted at {}", target.display())));
+    say(format_args!(
+        "    This is a translated folder, without isolation. Stop with {}.",
+        bright("Ctrl-C")
+    ));
     signals.forever().next();
     mounted.end()
 }

@@ -8,7 +8,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::out::say;
+use crate::out::{Block, Tone, bright, say, show};
 use crate::project::CONFIG_FILE;
 
 const CONFIG_TEMPLATE: &str = include_str!("../assets/config.toml");
@@ -60,7 +60,7 @@ fn install_skill(root: &Path) -> Result<()> {
         std::fs::write(&file, SKILL)
             .with_context(|| format!("cannot update {}", file.display()))?;
     }
-    say(format_args!("Installed {SKILL_FILE}"));
+    say(Tone::Good.marked(&format!("Installed {SKILL_FILE}")));
     let link = root.join(CLAUDE_LINK);
     let reached = link.canonicalize().ok();
     if reached.is_some() && reached == file.parent().and_then(|skill| skill.canonicalize().ok()) {
@@ -71,9 +71,9 @@ fn install_skill(root: &Path) -> Result<()> {
             .with_context(|| format!("cannot create {}", parent.display()))?;
     }
     match std::os::unix::fs::symlink(CLAUDE_TARGET, &link) {
-        Ok(()) => say(format_args!("Linked {CLAUDE_LINK}")),
+        Ok(()) => say(Tone::Good.marked(&format!("Linked {CLAUDE_LINK}"))),
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            say(format_args!("Left {CLAUDE_LINK} as it is"));
+            say(Tone::Look.marked(&format!("Left {CLAUDE_LINK} as it is")));
         }
         Err(error) => {
             return Err(error).with_context(|| format!("cannot link {}", link.display()));
@@ -98,11 +98,17 @@ pub fn init(start: &Path) -> Result<()> {
     }
     if write_new(&root.join(CONFIG_FILE), &CONFIG_TEMPLATE.replace("{suggestions}\n", &suggested))?
     {
-        say(format_args!("Created {CONFIG_FILE}"));
+        say(Tone::Good.marked(&format!("Created {CONFIG_FILE}")));
     } else {
-        say(format_args!("Kept the existing {CONFIG_FILE}"));
+        say(Tone::Good.marked(&format!("Kept the existing {CONFIG_FILE}")));
     }
     install_skill(&root)?;
-    say(format_args!("\nNext: add your [[terms]] to {CONFIG_FILE}, then run `greybox check`."));
+    let entry = ["[[terms]]", "real = \"Acme\""].map(bright).join("\n");
+    show(&[Block::new(Tone::Plain, "Next")
+        .advice(format!("Add an entry to {CONFIG_FILE} for each name to replace:\n{entry}"))
+        .advice(format!(
+            "Run {}. It proposes aliases and lists what is missing.",
+            bright("greybox check")
+        ))]);
     Ok(())
 }

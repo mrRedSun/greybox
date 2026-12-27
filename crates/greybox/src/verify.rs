@@ -1,15 +1,18 @@
 //! What a reviewer has to know after a run.
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+use crate::advice::{self, Stage, words};
 use crate::check;
 use crate::content::{Inspection, inspect};
 use crate::names;
-use crate::out::say;
+use crate::out::{Block, Tone, bright, harmless, say, show};
+use crate::places::{Extent, Spot, shortened};
 use crate::project::Project;
 use crate::state::State;
 use crate::tree::Place;
@@ -57,7 +60,7 @@ fn in_new_lines(
     project: &Project,
     changes: &[Changes],
     search: impl Fn(&str) -> Vec<(usize, String)>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<(Spot, String)>> {
     let mut found = Vec::new();
     for repository in changes {
         for (_, path) in &repository.files {
@@ -86,11 +89,8 @@ fn in_new_lines(
             places.retain(|(line, _)| {
                 text.lines().nth(line.saturating_sub(1)).is_some_and(|line| !old.contains(line))
             });
-            found.extend(
-                places
-                    .into_iter()
-                    .map(|(line, word)| format!("{}:{line}: {word:?}", path.display())),
-            );
+            let spot = |line| Spot { path: path.clone(), line: Some(line) };
+            found.extend(places.into_iter().map(|(line, word)| (spot(line), word)));
         }
     }
     Ok(found)
@@ -191,102 +191,124 @@ fn seeded(project: &Project, path: &Path) -> bool {
     })
 }
 
-fn section(title: &str, lines: impl IntoIterator<Item = String>) -> bool {
-    const MOST: usize = 40;
-    let lines: Vec<String> = lines.into_iter().collect();
-    if !lines.is_empty() {
-        say(format_args!("\n{title}"));
+/// Git's state as one letter, with new files as `+`.
+fn change((kind, path): &(String, PathBuf)) -> String {
+    let tone = match kind.as_str() {
+        "??" | "A" => Tone::Good,
+        "D" => Tone::Bad,
+        _ => Tone::Look,
+    };
+    let letter = if kind == "??" { "+" } else { kind };
+    format!(
+        "{} {}",
+        tone.colored(format_args!("{letter:<2}")),
+        harmless(&path.display().to_string())
+    )
+}
+
+fn change_blocks(project: &Project, changes: &[Changes], extent: Extent) -> Vec<Block> {
+    let is_unseen = |path: &Path| project.tree.place(path, false) == Place::Hidden;
+    let list =
+        |files: Vec<&(String, PathBuf)>| shortened(files.into_iter().map(change), extent, "files");
+    let mut blocks: Vec<Block> = changes
+        .iter()
+        .map(|repository| {
+            let title = if repository.prefix.as_os_str().is_empty() {
+                "Uncommitted changes".to_owned()
+            } else {
+                format!("Uncommitted changes in {}", repository.prefix.display())
+            };
+            let seen = repository.files.iter().filter(|(_, path)| !is_unseen(path)).collect();
+            Block::new(Tone::Plain, title).lines(list(seen))
+        })
+        .filter(Block::has_lines)
+        .collect();
+    let all = changes.iter().flat_map(|repository| &repository.files);
+    let unseen = Block::new(Tone::Plain, "Uncommitted, but hidden from the agent, so not its work")
+        .lines(list(all.filter(|(_, path)| is_unseen(path)).collect()));
+    blocks.extend(Some(unseen).filter(Block::has_lines));
+    blocks
+}
+
+fn paths(paths: &[PathBuf], extent: Extent) -> Vec<String> {
+    let lines = paths.iter().map(|path| harmless(&path.display().to_string()));
+    shortened(lines, extent, "files")
+}
+
+/// Everything that needs a look after a run.
+fn finding_blocks(
+    project: &Project,
+    state: &State,
+    changes: &[Changes],
+    extent: Extent,
+) -> Result<Vec<Block>> {
+    let journal = std::fs::read_to_string(state.journal()).unwrap_or_default();
+    let notes: BTreeSet<String> = journal.lines().map(harmless).collect();
+    let mut told = Vec::new();
+    traces(project, &state.home(), &mut told)?;
+    traces(project, &state.private(), &mut told)?;
+    let mut behind = Vec::new();
+    left_behind(project, &state.private(), Path::new(""), &mut behind)?;
+    behind.retain(|path| !seeded(project, path));
+    let resembling = in_new_lines(project, changes, |text| project.lexicon.near_aliases(text))?;
+    let embedded = in_new_lines(project, changes, |text| project.lexicon.embedded_reals(text))?;
+
+    let mapping = check::check(project)?.findings;
+    let mut blocks = advice::blocks(project, &mapping, Stage::After, extent)?;
+    blocks.extend([
+        Block::new(Tone::Bad, "An alias is left in binary or large files")
+            .lines(paths(&untranslated(project, changes)?, extent))
+            .advice("These are never translated. Make the files again in the real checkout."),
+        Block::new(Tone::Look, "New lines have something that resembles an alias")
+            .lines(words(&resembling, extent))
+            .advice("Write the real form there, if the agent meant the name."),
+        Block::new(Tone::Look, "New lines have a real name inside a longer word")
+            .lines(words(&embedded, extent))
+            .advice("Restore the word, if the agent did not mean the name."),
+        Block::new(Tone::Look, "Noted during the last run").lines(shortened(
+            notes.into_iter(),
+            extent,
+            "notes",
+        )),
+        Block::new(Tone::Bad, "A real name is in files of the sandbox")
+            .lines(paths(&told, extent))
+            .advice("Read how it got there, and extend the configuration before the next run."),
+        Block::new(Tone::Look, "Made at hidden paths, so not in your checkout")
+            .lines(paths(&behind, extent))
+            .advice(format!("Copy what you need from {}", bright(state.private().display()))),
+    ]);
+    blocks.retain(Block::has_lines);
+    if mapping.is_empty() {
+        blocks.push(Block::new(Tone::Good, "All names came back"));
     }
-    for line in lines.iter().take(MOST) {
-        say(format_args!("  {line}"));
+    if told.is_empty() {
+        blocks.push(Block::new(Tone::Good, "No real name got into the sandbox"));
     }
-    if lines.len() > MOST {
-        say(format_args!("  ... and {} more", lines.len() - MOST));
-    }
-    !lines.is_empty()
+    Ok(blocks)
 }
 
 /// Reports on the sandbox `name` and returns whether something needs a look.
 ///
 /// # Errors
 /// When the sandbox was never used, or a file cannot be read.
-pub fn verify(start: &Path, name: &str) -> Result<bool> {
+pub fn verify(start: &Path, name: &str, extent: Extent) -> Result<bool> {
     let project = Project::load(start)?;
     let state = State::locate(project.tree.root(), name)?;
     if !state.exists() {
         bail!("the sandbox {name:?} of this checkout has not been used yet");
     }
     let changes = changes(&project)?;
-    for repository in &changes {
-        let title = if repository.prefix.as_os_str().is_empty() {
-            "Uncommitted changes:".to_owned()
-        } else {
-            format!("Uncommitted changes in {}:", repository.prefix.display())
-        };
-        let lines =
-            repository.files.iter().map(|(kind, path)| format!("{kind:2} {}", path.display()));
-        section(&title, lines);
-    }
-
-    let unseen = changes
-        .iter()
-        .flat_map(|repository| &repository.files)
-        .filter(|(_, path)| project.tree.place(path, false) == Place::Hidden)
-        .map(|(kind, path)| format!("{kind:2} {}", path.display()));
-    section("Uncommitted, but hidden from the sandbox, so not its work:", unseen);
-
-    let mapping = check::check(&project)?.findings;
-    let journal = std::fs::read_to_string(state.journal()).unwrap_or_default();
-    let mut notes: Vec<String> = journal.lines().map(str::to_owned).collect();
-    notes.sort_unstable();
-    notes.dedup();
-    let mut traces_found = Vec::new();
-    traces(&project, &state.home(), &mut traces_found)?;
-    traces(&project, &state.private(), &mut traces_found)?;
-    let mut behind = Vec::new();
-    left_behind(&project, &state.private(), Path::new(""), &mut behind)?;
-    behind.retain(|path| !seeded(&project, path));
-
-    let shown = |paths: Vec<PathBuf>| {
-        paths.into_iter().map(|path| path.display().to_string()).collect::<Vec<_>>()
-    };
-    let findings = [
-        section(
-            "The mapping does not hold here; correct these files or the configuration:",
-            mapping.iter().map(ToString::to_string),
-        ),
-        section(
-            "New lines with something that resembles an alias; the real form may differ:",
-            in_new_lines(&project, &changes, |text| project.lexicon.near_aliases(text))?,
-        ),
-        section(
-            "New lines with a real term inside a longer word; the agent may have meant that word:",
-            in_new_lines(&project, &changes, |text| project.lexicon.embedded_reals(text))?,
-        ),
-        section(
-            "Changed binary or large files that contain an alias; they are never translated:",
-            shown(untranslated(&project, &changes)?),
-        ),
-        section("Noted during the last run:", notes),
-        section(
-            "A real term occurs in these files of the sandbox; read how it got there:",
-            shown(traces_found),
-        ),
-        section(
-            &format!(
-                "Made at a hidden path, so only in the sandbox, below {}:",
-                state.private().display()
-            ),
-            shown(behind),
-        ),
-    ];
-    let any = findings.contains(&true);
-    say(if any {
-        "\nSettle the points above, then review the changes and run the project's checks."
-    } else {
-        "\nThe mapping held. Now review the changes and run the project's checks."
-    });
-    Ok(any)
+    show(&change_blocks(&project, &changes, extent));
+    let blocks = finding_blocks(&project, &state, &changes, extent)?;
+    show(&blocks);
+    let open = blocks.iter().filter(|block| !block.is_good()).count();
+    let next = "Next: read the whole difference, and run the project's checks in the checkout.";
+    show(&[match open {
+        0 => Block::new(Tone::Good, "The mapping held").advice(next),
+        1 => Block::new(Tone::Plain, "1 point to settle").advice(next),
+        open => Block::new(Tone::Plain, format!("{open} points to settle")).advice(next),
+    }]);
+    Ok(open > 0)
 }
 
 /// Deletes what the sandbox `name` keeps between runs.
@@ -312,6 +334,7 @@ pub fn clean(start: &Path, name: &str) -> Result<()> {
     }
     std::fs::remove_dir_all(state.directory())
         .with_context(|| format!("cannot delete {}", state.directory().display()))?;
-    say(format_args!("Deleted {}", state.directory().display()));
+    say(Tone::Good.marked("Deleted the sandbox's own files"));
+    say(format_args!("    {}", harmless(&state.directory().display().to_string())));
     Ok(())
 }
