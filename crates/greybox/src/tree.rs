@@ -208,6 +208,10 @@ impl Tree {
 
     fn discover(&mut self, directory: &Path) -> Result<()> {
         let absolute = self.root.join(directory);
+        // Remembered even if nothing here needs the rules yet.
+        if let Some(repository) = self.repository_of(directory) {
+            repository.rules(&self.root, directory, Version::Current);
+        }
         let entries = std::fs::read_dir(&absolute)
             .with_context(|| format!("cannot read {}", absolute.display()))?;
         for entry in entries {

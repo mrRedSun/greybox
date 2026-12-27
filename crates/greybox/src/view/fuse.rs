@@ -16,7 +16,6 @@ use fuser::{
 use rustix::fs::{Timespec, Timestamps, UTIME_NOW, UTIME_OMIT};
 
 use super::{Attributes, Changes, Existing, Handle, View, kind_of, lock};
-use crate::view::document::read_at;
 
 struct Adapter(Arc<View>);
 
@@ -340,13 +339,9 @@ impl Filesystem for Adapter {
         _: Option<LockOwner>,
         reply: ReplyData,
     ) {
-        let result = usize::try_from(size).map_err(io::Error::other).and_then(|size| {
-            match self.0.handle(fh.0)? {
-                Handle::Document { document, .. } => lock(&document).read(offset, size),
-                Handle::File { file, .. } => read_at(&file, offset, size),
-                Handle::Directory(_) => Err(io::ErrorKind::IsADirectory.into()),
-            }
-        });
+        let result = usize::try_from(size)
+            .map_err(io::Error::other)
+            .and_then(|size| self.0.read(&self.0.handle(fh.0)?, offset, size));
         match result {
             Ok(data) => reply.data(&data),
             Err(error) => reply.error(error.into()),
@@ -397,7 +392,9 @@ impl Filesystem for Adapter {
         let handle = lock(&self.0.handles).remove(&fh.0);
         answer(
             match handle {
-                Some(Handle::Document { inode, .. }) => self.0.close_document(inode),
+                Some(Handle::Document { inode, document, .. }) => {
+                    self.0.close_document(inode, &document)
+                }
                 Some(Handle::File { .. } | Handle::Directory(_)) | None => Ok(()),
             },
             reply,

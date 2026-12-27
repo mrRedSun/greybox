@@ -3,6 +3,7 @@
 use std::fs::{File, Metadata};
 use std::io;
 use std::os::unix::fs::{FileExt, MetadataExt};
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 /// Identifies one version of a file on disk.
@@ -96,6 +97,11 @@ pub struct Document {
     /// A program was told that its changes could not be saved. It decides what
     /// happens next, so they are not saved without another request.
     pub refused: bool,
+    /// Changes were given up. A later write through the same handles would
+    /// miss what came before it, so it fails.
+    pub broken: bool,
+    /// Where the content goes after the user has deleted the file.
+    pub refuge: Option<PathBuf>,
 }
 
 /// Largest content that is held in memory.
@@ -117,6 +123,16 @@ impl Document {
         }
         self.stamp = Stamp::UNKNOWN;
         self.refused = false;
+        self.broken = true;
+    }
+
+    fn writable_body(&mut self, length: usize) -> io::Result<()> {
+        if self.broken {
+            return Err(io::Error::from(rustix::io::Errno::IO));
+        }
+        self.make_room(length)?;
+        self.refused = false;
+        Ok(())
     }
 
     /// How long the oldest unsaved change has been waiting.
@@ -151,8 +167,7 @@ impl Document {
     pub fn write(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
         let start = position(offset)?;
         let end = start.saturating_add(data.len());
-        self.make_room(end)?;
-        self.refused = false;
+        self.writable_body(end)?;
         match &mut self.body {
             Body::Memory { bytes, dirty_since } => {
                 if bytes.len() < end {
@@ -164,14 +179,17 @@ impl Document {
                 dirty_since.get_or_insert_with(SystemTime::now);
                 Ok(())
             }
-            Body::Direct => self.file.write_all_at(data, offset),
+            Body::Direct => {
+                self.file.write_all_at(data, offset)?;
+                self.stamp = Stamp::from(&self.file.metadata()?);
+                Ok(())
+            }
         }
     }
 
     pub fn resize(&mut self, size: u64) -> io::Result<()> {
         let length = position(size)?;
-        self.make_room(length)?;
-        self.refused = false;
+        self.writable_body(length)?;
         if length == 0 {
             self.origin = Origin::New;
             if matches!(self.body, Body::Direct) {
@@ -184,7 +202,11 @@ impl Document {
                 dirty_since.get_or_insert_with(SystemTime::now);
                 Ok(())
             }
-            Body::Direct => self.file.set_len(size),
+            Body::Direct => {
+                self.file.set_len(size)?;
+                self.stamp = Stamp::from(&self.file.metadata()?);
+                Ok(())
+            }
         }
     }
 

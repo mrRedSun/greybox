@@ -19,7 +19,7 @@ It exits with 0 when the mapping held, and with 1 when something needs a look:
 - **Noted during the last run**: for example, the agent wrote a real term. Each
   `run` and `mount` starts these notes anew, so verify before you start another.
   If you and the agent saved a file at the same moment, the note says where the
-  other version is. `greybox clean` deletes it.
+  other version is. `greybox clean` waits until you have dealt with it.
 - **A real term occurs in the sandbox**: read the file. Either the agent
   guessed the name, or something told it. Find out what, and extend the
   configuration before the next run. Short terms can also match by chance.

@@ -541,9 +541,81 @@ fn a_version_that_is_overwritten_at_the_same_moment_is_kept() {
     assert_eq!(sample.read("README.md"), "Dyson 2\n");
     assert_eq!(rescued().len(), 2);
 
-    write_inside("Myson 3\n", &|| fs::remove_file(&real).unwrap());
+    let mut file = fs::File::create(mount.view.join("README.md")).unwrap();
+    fs::remove_file(&real).unwrap();
+    for _ in 0..3 {
+        file.write_all(b"Myson 3\n").unwrap();
+        file.sync_all().unwrap();
+    }
+    drop(file);
     assert!(!real.exists());
-    assert_eq!(rescued().first().unwrap(), "Dyson 3\n");
+    assert_eq!(rescued().len(), 3);
+    assert_eq!(rescued().first().unwrap(), "Dyson 3\nDyson 3\nDyson 3\n");
+
+    // They are not deleted without a warning.
+    drop(mount);
+    sample.greybox(&["clean"]).assert().code(2);
+    assert_eq!(rescued().len(), 3);
+}
+
+#[test]
+fn ignored_files_made_during_a_session_stay_hidden_in_a_committed_repository() {
+    let sample = Sample::new();
+    let root = sample.root();
+    // Nothing untracked is left that would need the rules at the start.
+    for ignored in ["target", "clones", "modules/lib/out"] {
+        fs::remove_dir_all(root.join(ignored)).unwrap();
+    }
+    fs::remove_file(root.join(".env")).unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "all"]);
+    let mount = sample.mount();
+    write(&root, "modules/lib/out/key.txt", "secret");
+    write(&root, "new.log", "secret");
+    assert!(!mount.names("").contains(&"new.log".to_owned()));
+    mount.shell("cat modules/lib/out/key.txt 2>&1 || true; echo > .gitignore; echo > modules/lib/.gitignore");
+    mount.shell("! cat new.log 2>&1; ! cat modules/lib/out/key.txt 2>&1; rm -rf modules/lib/out");
+    assert_eq!(sample.read("modules/lib/out/key.txt"), "secret");
+}
+
+#[test]
+fn a_binary_file_follows_changes_from_both_sides() {
+    let sample = Sample::new();
+    let mount = sample.mount();
+    let real = sample.root().join("photo.png");
+    let shown = mount.view.join("photo.png");
+    let mut reader = fs::File::open(&shown).unwrap();
+    fs::write(real.with_extension("new"), b"\x89PNG\0\0other").unwrap();
+    fs::rename(real.with_extension("new"), &real).unwrap();
+    assert_eq!(fs::read(&shown).unwrap(), b"\x89PNG\0\0other");
+
+    // It becomes text while it is open, so it has to be translated.
+    fs::write(&real, "Dyson in a text").unwrap();
+    let mut content = String::new();
+    reader.read_to_string(&mut content).unwrap();
+    assert_eq!(content, "Myson in a text");
+    drop(reader);
+
+    // Changes by the sandbox alone are no conflict.
+    mount.shell(
+        "python3 - <<'E'
+with open('logo2.png', 'wb') as f: f.write(b'\\0' * 5000)
+with open('logo2.png', 'r+b', buffering=0) as f:
+    f.write(b'\\0abc')
+    f.truncate(0)
+    f.seek(0)
+    f.write(b'\\0new')
+E",
+    );
+    assert_eq!(fs::read(sample.root().join("logo2.png")).unwrap(), b"\0new");
+    let state = fs::read_dir(sample.directory.path().join("state")).unwrap();
+    assert!(!state.flatten().next().unwrap().path().join("rescued").exists());
+
+    // Neither text nor recognisably binary: translated, and reported.
+    mount.shell("printf '\\245Myson' > message.pack");
+    drop(mount);
+    let report = sample.greybox(&["verify"]).assert().code(1).get_output().stdout.clone();
+    assert!(text(&report).contains("message.pack is not valid UTF-8"), "{}", text(&report));
 }
 
 #[test]

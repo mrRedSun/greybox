@@ -312,6 +312,14 @@ impl View {
                 } else {
                     lock(&self.verbatim).remove(path);
                 }
+                // A character that is only cut off may be completed later.
+                let invalid = std::str::from_utf8(shown).is_err_and(|e| e.error_len().is_some());
+                if invalid && lexicon.contains_alias(shown) {
+                    self.journal.note(&format!(
+                        "{} is not valid UTF-8, but names in it were translated back; check it",
+                        path.display()
+                    ));
+                }
                 lock(&self.texts).insert(path.to_owned());
                 Shown::Text { length: length(shown)?, locked: false }
             }
@@ -362,8 +370,8 @@ impl View {
         })
     }
 
-    /// Keeps a version that would be lost otherwise, and says where.
-    fn rescue(&self, real: &Path, whose: &str, version: &[u8]) -> io::Result<()> {
+    /// Keeps a version that would be lost otherwise, and notes where.
+    fn rescue(&self, real: &Path, whose: &str, version: &[u8]) -> io::Result<PathBuf> {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.rescued)?;
         let time = std::time::UNIX_EPOCH.elapsed().map_err(io::Error::other)?.as_millis();
         let number = self.next.fetch_add(1, Ordering::Relaxed);
@@ -380,7 +388,7 @@ impl View {
             real.display(),
             target.display()
         ));
-        Ok(())
+        Ok(target)
     }
 
     fn save(&self, inode: u64, document: &mut Document) -> io::Result<()> {
@@ -403,8 +411,12 @@ impl View {
                 Some(real)
             }
             Counterpart::Deleted(real) => {
-                self.rescue(&real, "the sandbox's", &content)?;
-                document.discard();
+                if let Some(refuge) = &document.refuge {
+                    std::fs::write(refuge, &content)?;
+                } else {
+                    document.refuge = Some(self.rescue(&real, "the sandbox's", &content)?);
+                }
+                *dirty_since = None;
                 return Ok(());
             }
         };
@@ -669,7 +681,7 @@ impl View {
         // that a program that rewrites a file does not leave it empty.
         if let Some(document) = self.document(inode) {
             let mut document = lock(&document);
-            if document.writable {
+            if document.writable && !document.broken {
                 self.freshen(inode, &mut document)?;
                 return document.resize(size);
             }
@@ -685,7 +697,7 @@ impl View {
             Site::Shared(real) => {
                 let document = self.open_document(inode, &real, true)?;
                 let resized = lock(&document).resize(size);
-                resized.and(self.close_document(inode))
+                resized.and(self.close_document(inode, &document))
             }
         }
     }
@@ -714,13 +726,22 @@ impl View {
             Loaded::Direct => Body::Direct,
             Loaded::Hidden => return Err(Errno::NOENT.into()),
         };
-        Ok(Document { file, writable, body, origin, stamp, refused: false })
+        Ok(Document {
+            file,
+            writable,
+            body,
+            origin,
+            stamp,
+            refused: false,
+            broken: false,
+            refuge: None,
+        })
     }
 
     /// Reads an unchanged document again if the file has changed on disk, so
     /// that a change from outside is not overwritten with older content.
     fn freshen(&self, inode: u64, document: &mut Document) -> io::Result<()> {
-        if document.is_dirty() || matches!(document.body, Body::Direct) {
+        if document.is_dirty() {
             return Ok(());
         }
         let Some(real) = self.real_of(inode) else {
@@ -744,7 +765,10 @@ impl View {
         writable: bool,
     ) -> io::Result<Arc<Mutex<Document>>> {
         let mut documents = lock(&self.documents);
-        if let Some((count, shared)) = documents.get_mut(&inode) {
+        // Whoever opens a file whose changes were given up starts anew.
+        if let Some((count, shared)) =
+            documents.get_mut(&inode).filter(|(_, shared)| !lock(shared).broken)
+        {
             let mut document = lock(shared);
             self.freshen(inode, &mut document)?;
             if writable && !document.writable {
@@ -765,9 +789,11 @@ impl View {
         Ok(document)
     }
 
-    fn close_document(&self, inode: u64) -> io::Result<()> {
+    fn close_document(&self, inode: u64, closed: &Arc<Mutex<Document>>) -> io::Result<()> {
         let mut documents = lock(&self.documents);
-        let Some((count, document)) = documents.get_mut(&inode) else {
+        let Some((count, document)) =
+            documents.get_mut(&inode).filter(|(_, open)| Arc::ptr_eq(open, closed))
+        else {
             return Ok(());
         };
         *count -= 1;
@@ -784,6 +810,23 @@ impl View {
 
     fn save_open(&self, inode: u64) -> io::Result<()> {
         self.document(inode).map_or(Ok(()), |document| self.save(inode, &mut lock(&document)))
+    }
+
+    fn read(&self, handle: &Handle, offset: u64, size: usize) -> io::Result<Vec<u8>> {
+        match handle {
+            Handle::Document { inode, document, .. } => {
+                let mut document = lock(document);
+                // What is read without translation may have become text.
+                if matches!(document.body, Body::Direct)
+                    && Stamp::from(&document.file.metadata()?) != document.stamp
+                {
+                    self.freshen(*inode, &mut document)?;
+                }
+                document.read(offset, size)
+            }
+            Handle::File { file, .. } => read_at(file, offset, size),
+            Handle::Directory(_) => Err(io::ErrorKind::IsADirectory.into()),
+        }
     }
 
     fn write(&self, handle: &Handle, offset: u64, data: &[u8], cached: bool) -> io::Result<()> {

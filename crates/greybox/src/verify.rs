@@ -302,6 +302,14 @@ pub fn clean(start: &Path, name: &str) -> Result<()> {
     }
     let _lock = state.acquire()?;
     crate::login::recover(&state)?;
+    let rescued = std::fs::read_dir(state.rescued()).into_iter().flatten().count();
+    if rescued > 0 {
+        bail!(
+            "{} holds versions of files that two programs saved at once; \
+             take what you need, delete that directory, and clean again",
+            state.rescued().display()
+        );
+    }
     std::fs::remove_dir_all(state.directory())
         .with_context(|| format!("cannot delete {}", state.directory().display()))?;
     say(format_args!("Deleted {}", state.directory().display()));
