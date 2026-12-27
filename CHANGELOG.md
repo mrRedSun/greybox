@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `greybox check` also reports a missing file that `files.replace` should show.
+
 ## 0.1.0 (2026-12-27)
 
 - `greybox run` starts any agent in an isolated, translated view of a repository; its edits reach the real files with the real names restored.

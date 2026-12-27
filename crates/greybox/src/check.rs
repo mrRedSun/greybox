@@ -166,9 +166,16 @@ fn same_names(project: &Project, entries: &[Entry]) -> Vec<Finding> {
         .collect()
 }
 
-/// A file that moved away from its stand-in would be shown as it is.
+/// A file that moved away from its stand-in would be shown as it is, and one
+/// whose stand-in is missing could not be read.
 fn lost_stand_ins(project: &Project) -> Vec<Finding> {
-    let paths = project.config.files.replace.iter().map(|replacement| Path::new(&replacement.path));
+    let paths = project
+        .config
+        .files
+        .replace
+        .iter()
+        .flat_map(|replacement| [&replacement.path, &replacement.with])
+        .map(Path::new);
     paths
         .filter(|path| project.tree.root().join(path).symlink_metadata().is_err())
         .map(|path| Finding {

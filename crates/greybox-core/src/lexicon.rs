@@ -287,7 +287,7 @@ impl Lexicon {
         joined(&self.like_alias, text)
     }
 
-    /// Finds real terms that continue as an ordinary word, such as `dysonern`.
+    /// Finds real terms that continue as an ordinary word, such as `quxonern`.
     /// They arise when the sandbox writes a word that contains an alias.
     #[must_use]
     pub fn embedded_reals(&self, text: &str) -> Vec<(usize, String)> {
