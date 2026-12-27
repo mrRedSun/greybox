@@ -168,7 +168,7 @@ fn line_at(text: &str, offset: usize) -> usize {
 }
 
 /// Everything that is wrong with a list of terms.
-fn problems(specs: &[TermSpec]) -> Vec<LexiconError> {
+pub(crate) fn problems(specs: &[TermSpec]) -> Vec<LexiconError> {
     let unusable = specs
         .iter()
         .flat_map(|spec| [&spec.real, &spec.alias])

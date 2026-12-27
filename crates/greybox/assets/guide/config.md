@@ -41,6 +41,9 @@ How to choose terms:
 - Terms are matched inside longer words. A short term such as `art` also hits
   `start`; use a longer or an exact form.
 
+You can leave out the aliases at first. `greybox check` then proposes some that
+occur nowhere in the repository and fit the rules below.
+
 How to choose aliases:
 
 - As many words as the term. Otherwise some spellings of the term would share

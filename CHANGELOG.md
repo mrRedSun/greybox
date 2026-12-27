@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (2026-12-28)
+
+- The output is easier to read: one block for each problem, with colours on a terminal, the places by file, and what to do.
+- `greybox check` proposes aliases that occur nowhere in the repository, and prints the finished entry for a spelling that is missing.
+- You can list the real names alone at first, and `check` proposes the aliases.
+- Errors of the configuration show the lines they are about.
+- `check --all` and `verify --all` list every place.
+
 ## 0.1.2 (2026-12-28)
 
 - When two terms collide in a text, `greybox check` names both, and shows what the text would become.

@@ -13,7 +13,7 @@ use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
 
 use crate::names::moved;
-use crate::out::tell;
+use crate::out::{Tone, tell};
 
 /// Where a path is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +86,7 @@ fn rules_from(file: &Path, base: &Path) -> Rules {
     }
     let mut builder = GitignoreBuilder::new(base);
     if let Some(error) = builder.add(file) {
-        tell(format_args!("{}: {error}", file.display()));
+        tell(Tone::Look, format_args!("{}: {error}", file.display()));
     }
     builder.build().ok().map(Arc::new)
 }

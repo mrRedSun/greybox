@@ -10,16 +10,20 @@ container, enable the FUSE feature.
 **this sandbox is in use.** Another `run` or `mount` has it. Wait, or choose
 another one with `--name`.
 
-**already contains the alias.** The repository uses that word itself, so it
-could not be told apart from the translated name. Choose another alias.
+**Alias ... is already used here.** The repository uses that word itself, so it
+could not be told apart from the translated name. Choose one of the proposed
+aliases; they occur nowhere in the repository. `greybox check --all` lists every
+place.
 
-**the spelling is not covered.** Add the spelling as a term of its own, with
-`exact = true` and an alias in the same style.
+**Spelling ... is not covered.** Paste the proposed entry into the
+configuration.
 
-**would become ..., but ... is the alias of ...** The alias of one term, together
-with the text beside it, spells the alias of another term, and would come back
-as that one. Choose an alias for one of the two that shares no beginning or end
-with the other.
+**... would not come back.** The alias of one term, together with the text beside
+it, spells the alias of another term, and would come back as that one. Choose
+another alias for the term that is named.
+
+**... has no alias.** You can list the real names alone at first: `greybox check`
+then proposes aliases for them.
 
 **The agent says it is not logged in.** Name its login file in `run.home` or
 its key in `run.env`. Look into the sandbox with

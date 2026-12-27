@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-use crate::out::tell;
+use crate::out::{Tone, tell};
 
 /// Services of the session bus that GUI programs and their tests need. The
 /// password store and the service manager are left out on purpose: the latter
@@ -38,7 +38,7 @@ impl Drop for Desktop {
         if let Some(proxy) = &mut self.proxy
             && let Err(error) = proxy.kill().and_then(|()| proxy.wait())
         {
-            tell(format_args!("the session bus proxy did not end: {error}"));
+            tell(Tone::Look, format_args!("the session bus proxy did not end: {error}"));
         }
     }
 }
@@ -88,7 +88,7 @@ fn start_bus_proxy(address: &OsString, socket: &Path) -> Result<Option<Child>> {
     let mut proxy = match spawned {
         Ok(proxy) => proxy,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            tell("xdg-dbus-proxy is not installed, so GUI programs get no session bus");
+            tell(Tone::Look, "xdg-dbus-proxy is not installed, so GUI programs get no session bus");
             return Ok(None);
         }
         Err(error) => return Err(error).context("cannot start xdg-dbus-proxy"),
@@ -96,7 +96,7 @@ fn start_bus_proxy(address: &OsString, socket: &Path) -> Result<Option<Child>> {
     let deadline = Instant::now() + Duration::from_secs(3);
     while !socket.exists() {
         if proxy.try_wait()?.is_some() || Instant::now() > deadline {
-            tell("the session bus cannot be reached, so GUI programs get none");
+            tell(Tone::Look, "the session bus cannot be reached, so GUI programs get none");
             proxy.kill().and_then(|()| proxy.wait())?;
             return Ok(None);
         }

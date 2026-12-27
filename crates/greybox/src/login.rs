@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::out::tell;
+use crate::out::{Tone, tell};
 use crate::project::Project;
 use crate::state::State;
 
@@ -125,7 +125,7 @@ impl Logins {
         let mut all = Vec::new();
         for path in project.config.run.home.iter().filter_map(|path| path.strip_prefix("~/")) {
             if !home.join(path).exists() {
-                tell(format_args!("run.home: ~/{path} does not exist, skipped"));
+                tell(Tone::Look, format_args!("run.home: ~/{path} does not exist, skipped"));
                 continue;
             }
             for named in files_below(&home.join(path))? {
@@ -141,10 +141,13 @@ impl Logins {
                 let content = std::fs::read(&lent.outside)
                     .with_context(|| format!("cannot read {}", named.display()))?;
                 if project.lexicon.find_real(&content).is_some() {
-                    tell(format_args!(
-                        "run.home: {} contains a real term, which the agent can read",
-                        named.display()
-                    ));
+                    tell(
+                        Tone::Look,
+                        format_args!(
+                            "run.home: {} contains a real term, which the agent can read",
+                            named.display()
+                        ),
+                    );
                 }
                 let mode = std::fs::metadata(&lent.outside)?.permissions().mode();
                 // The receipt comes last: it says that the copy is complete.

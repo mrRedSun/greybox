@@ -26,10 +26,12 @@ fn a_clean_run_lists_changes_by_repository() {
     );
     let shown = verify(&sample, 0);
     for expected in [
-        "Uncommitted changes:\n  ?? a.txt\n",
-        "Uncommitted changes in clones:\n  ?? clones/n\n",
-        "Uncommitted changes in modules/lib:\n  M  modules/lib/src/quxon_lib.c\n",
-        "The mapping held.",
+        "Uncommitted changes\n    +  a.txt\n",
+        "Uncommitted changes in clones\n    +  clones/n\n",
+        "Uncommitted changes in modules/lib\n    M  modules/lib/src/quxon_lib.c\n",
+        "✓ All names came back\n",
+        "✓ No real name got into the sandbox\n",
+        "✓ The mapping held\n",
     ] {
         assert!(shown.contains(expected), "missing {expected:?} in {shown}");
     }
@@ -46,12 +48,13 @@ fn each_problem_is_reported() {
     std::fs::write(sample.root().join("kept.log"), "left Muxon here").unwrap();
     let shown = verify(&sample, 1);
     for expected in [
-        "kept.log:1: already contains the alias",
-        "never translated:\n  clones/image.bin",
+        "✗ Alias \"Muxon\" is left in real files\n    kept.log:1\n    → Put the real name there: \"Quxon\"",
+        "binary or large files\n    clones/image.bin\n",
         "real term written to guess.txt",
         "/home/notes",
-        "  .env\n",
-        "  docs/.env\n",
+        "    .env\n",
+        "    docs/.env\n",
+        "5 points to settle",
     ] {
         assert!(shown.contains(expected), "missing {expected:?} in {shown}");
     }
@@ -67,10 +70,9 @@ fn a_changed_separator_of_an_exact_alias_is_noticed() {
     sandboxed(&sample, "echo 'def test_mz_pro(): mz-pro' >> clones/plan.txt");
     assert!(sample.read("clones/plan.txt").ends_with("test_mz_pro(): ds-pro\n"));
     let shown = verify(&sample, 1);
-    assert!(shown.contains("resembles an alias"), "{shown}");
-    assert!(shown.contains("  clones/plan.txt:3: \"_mz_\"\n"), "{shown}");
+    assert!(shown.contains("resembles an alias\n    \"_mz_\" in clones/plan.txt:3\n"), "{shown}");
     assert!(!shown.contains("plan.txt:2"), "{shown}");
-    assert!(shown.contains("so not its work:\n  ?? .greybox/config.toml"), "{shown}");
+    assert!(shown.contains("so not its work\n    +  .greybox/config.toml"), "{shown}");
 }
 
 #[test]

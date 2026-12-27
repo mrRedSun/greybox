@@ -285,11 +285,13 @@ fn a_killed_process_does_not_block_the_next_run() {
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let mut first = [0; 7];
-    process.stdout.as_mut().unwrap().read_exact(&mut first).unwrap();
-    assert_eq!(&first, b"Mounted");
+    let mut line = [0; 11];
+    let read = process.stdout.as_mut().unwrap().read_exact(&mut line);
+    // Before any assertion, so that a failure leaves nothing behind.
     process.kill().unwrap();
     process.wait().unwrap();
+    read.unwrap();
+    assert_eq!(text(&line), "✓ Mounted");
     sample.greybox(&["run", "--", "true"]).assert().success();
 }
 
@@ -492,10 +494,10 @@ fn a_stand_in_follows_its_directory() {
     drop(mount);
     // The next sandbox would show the real logo, so it does not start.
     let refused = sample.greybox(&["check"]).assert().code(1).get_output().stdout.clone();
-    assert!(text(&refused).contains("web/logo.svg: listed in files.replace"), "{}", text(&refused));
+    assert!(text(&refused).contains("do not exist\n    web/logo.svg"), "{}", text(&refused));
     fs::remove_file(sample.root().join(".greybox/logo.svg")).unwrap();
     let refused = sample.greybox(&["check"]).assert().code(1).get_output().stdout.clone();
-    assert!(text(&refused).contains(".greybox/logo.svg: listed in"), "{}", text(&refused));
+    assert!(text(&refused).contains("    .greybox/logo.svg"), "{}", text(&refused));
 }
 
 #[test]

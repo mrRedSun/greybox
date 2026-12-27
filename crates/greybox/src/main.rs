@@ -1,13 +1,16 @@
 //! Command line of greybox.
 
+mod advice;
 mod check;
 mod content;
 mod desktop;
+mod faults;
 mod guide;
 mod init;
 mod login;
 mod names;
 mod out;
+mod places;
 mod project;
 mod run;
 mod session;
@@ -23,7 +26,8 @@ use std::process::ExitCode;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use crate::out::tell;
+use crate::out::{Tone, tell};
+use crate::places::Extent;
 use crate::project::{Draft, Project};
 
 #[derive(Debug, Parser)]
@@ -32,6 +36,7 @@ use crate::project::{Draft, Project};
     version,
     about,
     max_term_width = 100,
+    styles = out::HELP,
     after_help = "Procedure: init, fill in .greybox/config.toml, check, run, verify.\n\
                   Start with `greybox guide`."
 )]
@@ -48,7 +53,11 @@ enum Command {
     /// Create .greybox/config.toml and install the skill for agents
     Init,
     /// Prove that every file and name translates there and back
-    Check,
+    Check {
+        /// List every place, however many there are
+        #[arg(long)]
+        all: bool,
+    },
     /// Run an agent, or any command, isolated in the translated view
     Run {
         /// Which sandbox of this checkout to use
@@ -63,6 +72,9 @@ enum Command {
         /// Which sandbox of this checkout to look at
         #[arg(long, default_value = "default")]
         name: String,
+        /// List every place, however many there are
+        #[arg(long)]
+        all: bool,
     },
     /// Delete a sandbox's own files: home, dependencies, build output
     Clean {
@@ -91,16 +103,17 @@ enum Command {
 fn execute(cli: &Cli) -> Result<ExitCode> {
     match &cli.command {
         Command::Init => init::init(&cli.root)?,
-        Command::Check => {
+        Command::Check { all } => {
+            let extent = Extent::from(*all);
             let project = match Project::draft(&cli.root)? {
                 Draft::Ready(project) => project,
-                Draft::Faulty { problems, readable } => {
-                    check::print_faults(&problems, readable.as_ref())?;
+                Draft::Faulty(faulty) => {
+                    check::print_faults(&faulty, extent)?;
                     return Ok(ExitCode::from(2));
                 }
             };
             let report = check::check(&project)?;
-            check::print(&project, &report);
+            check::print(&project, &report, extent)?;
             if !report.findings.is_empty() {
                 return Ok(ExitCode::from(1));
             }
@@ -108,8 +121,8 @@ fn execute(cli: &Cli) -> Result<ExitCode> {
         Command::Run { name, command } => {
             return Ok(ExitCode::from(run::run(&cli.root, name, command)?));
         }
-        Command::Verify { name } => {
-            if verify::verify(&cli.root, name)? {
+        Command::Verify { name, all } => {
+            if verify::verify(&cli.root, name, Extent::from(*all))? {
                 return Ok(ExitCode::from(1));
             }
         }
@@ -126,7 +139,7 @@ fn main() -> ExitCode {
     match execute(&Cli::parse()) {
         Ok(code) => code,
         Err(error) => {
-            tell(format_args!("{error:#}"));
+            tell(Tone::Bad, format_args!("{error:#}"));
             ExitCode::from(2)
         }
     }

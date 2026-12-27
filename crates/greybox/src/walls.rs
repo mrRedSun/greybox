@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use greybox_core::Lexicon;
 
 use crate::desktop::Desktop;
-use crate::out::tell;
+use crate::out::{Tone, tell};
 use crate::project::Project;
 use crate::state::State;
 
@@ -424,11 +424,14 @@ pub fn build(
         .map_or_else(|_| program.to_owned(), |inside| Path::new(HOME).join(inside));
     for path in [state.directory(), &home] {
         if lexicon.find_real(path.as_os_str().as_bytes()).is_some() {
-            tell(format_args!(
-                "{} contains a real term, and the kernel's list of mounts shows it inside; \
+            tell(
+                Tone::Look,
+                format_args!(
+                    "{} contains a real term, and the kernel's list of mounts shows it inside; \
                  see `greybox guide limits`",
-                path.display()
-            ));
+                    path.display()
+                ),
+            );
         }
     }
 
@@ -447,7 +450,7 @@ pub fn build(
             Ok(value) => {
                 command.env(name, lexicon.disguise(&value));
             }
-            Err(_) => tell(format_args!("run.env: {name} is not set")),
+            Err(_) => tell(Tone::Look, format_args!("run.env: {name} is not set")),
         }
     }
     for (name, value) in &project.config.run.set {

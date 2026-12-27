@@ -9,7 +9,9 @@ mod curtain;
 mod forms;
 mod lexicon;
 mod reading;
+mod suggest;
 
 pub use config::{Config, ConfigError, Files, Replacement, Repos, Run, Skills};
 pub use curtain::{Content, Curtain, CurtainError, classify};
 pub use lexicon::{Conflict, ConflictKind, Lexicon, LexiconError, TermSpec};
+pub use suggest::{WordSearch, alias_candidates, entry_for_spelling, owner_of_alias, term_of};

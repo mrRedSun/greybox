@@ -13,7 +13,7 @@ use rustix::process::{Pid, Signal};
 
 use crate::login::Logins;
 use crate::names::Location;
-use crate::out::tell;
+use crate::out::{Tone, bright, tell};
 use crate::session::Prepared;
 use crate::walls;
 
@@ -166,6 +166,8 @@ pub fn run(start: &Path, name: &str, command: &[String]) -> Result<u8> {
     logins.give_back()?;
     mounted.end()?;
     let code = exit_code(status?);
-    tell(format_args!("the program ended with {code}; review its work with `greybox verify`"));
+    let tone = if code == 0 { Tone::Good } else { Tone::Bad };
+    let review = bright("greybox verify");
+    tell(tone, format_args!("the program ended with {code}; review its work with {review}"));
     Ok(code)
 }

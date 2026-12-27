@@ -2,7 +2,7 @@
 
 use clap::ValueEnum;
 
-use crate::out::say;
+use crate::out::{chapter, say};
 
 /// A chapter of the manual.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -44,9 +44,10 @@ impl Topic {
 pub fn print(topic: Option<Topic>, all: bool) {
     if all {
         for topic in Topic::value_variants() {
-            say(topic.text());
+            say(chapter(topic.text()));
+            say("");
         }
     } else {
-        say(topic.unwrap_or(Topic::Overview).text());
+        say(chapter(topic.unwrap_or(Topic::Overview).text()));
     }
 }

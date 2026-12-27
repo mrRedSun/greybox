@@ -21,6 +21,14 @@ pub enum ConfigError {
         /// What is wrong there.
         message: String,
     },
+    /// A term without an alias.
+    #[error("line {line}: {real:?} has no alias")]
+    NoAlias {
+        /// Line number of the entry, starting at one.
+        line: usize,
+        /// The term.
+        real: String,
+    },
     /// A path that must stay inside the repository does not.
     #[error("{key}: {path:?} must be a relative path without '..'")]
     OutsideRepository {
@@ -243,7 +251,7 @@ home = [\"/etc/passwd\"]
         for expected in [
             "line 4: unknown field `case`",
             "line 5: unknown field `sort`",
-            "line 7: this term has no `alias`",
+            "line 7: \"Other\" has no alias",
             "line 11: unknown field `hidden`",
             "line 12: invalid type: integer `1`",
             "line 12: invalid type: integer `2`",
@@ -282,15 +290,18 @@ home = [\"/etc/passwd\"]
             .iter()
             .filter_map(|error| match error {
                 ConfigError::Syntax { line, .. } => Some(*line),
-                ConfigError::OutsideRepository { .. } | ConfigError::OutsideHome { .. } => None,
+                ConfigError::NoAlias { .. }
+                | ConfigError::OutsideRepository { .. }
+                | ConfigError::OutsideHome { .. } => None,
             })
             .collect();
         assert_eq!(lines, [2, 6], "{found:#?}");
+        assert!(errors(text).contains(&"line 6: the closing quote is missing".to_owned()));
 
         // A term without an error of its own is still looked at.
         let text = "[[terms]]\nreal = Acme\n\n[[terms]]\nreal = \"Other\"\n";
         let found = errors(text);
-        assert!(found.contains(&"line 4: this term has no `alias`".to_owned()), "{found:#?}");
+        assert!(found.contains(&"line 4: \"Other\" has no alias".to_owned()), "{found:#?}");
         assert_eq!(found.len(), 2, "{found:#?}");
     }
 

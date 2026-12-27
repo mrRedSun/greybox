@@ -1,5 +1,5 @@
 //! `greybox init` and `greybox check`.
-#![allow(clippy::unwrap_used, reason = "a failed step fails the test")]
+#![allow(clippy::unwrap_used, clippy::panic, reason = "a failed step fails the test")]
 
 mod common;
 
@@ -10,14 +10,14 @@ fn check_accepts_a_repository_with_nested_repositories() {
     let sample = Sample::new();
     let output = sample.greybox(&["check"]).assert().success();
     let shown = text(&output.get_output().stdout);
-    for expected in
-        ["3 repositories", "nested repository: clones", "nested repository: modules/lib"]
+    for expected in ["3 repositories (with clones, modules/lib)", "✓ Ready", "→ Next: greybox run"]
     {
         assert!(shown.contains(expected), "{shown}");
     }
     assert!(shown.contains("logo.png"), "{shown}");
     assert!(shown.contains("photo.png"), "{shown}");
     assert!(!shown.contains(".o\n"), "{shown}");
+    assert!(!shown.contains('\u{1b}'), "{shown}");
 }
 
 #[test]
@@ -30,10 +30,12 @@ fn check_names_file_and_line_of_each_conflict() {
     let output = sample.greybox(&["check"]).assert().code(1);
     let shown = text(&output.get_output().stdout);
     for expected in [
-        "clones/src/note.txt:2: already contains the alias \"Muxon\"",
-        "odd.txt:1: the spelling \"QuXon\" is not covered",
-        "muxon.txt: file name: already contains the alias",
-        "gets the same name as muxon.txt",
+        "✗ Alias \"Muxon\" is already used here, 2 times\n    clones/src/note.txt:2\n    muxon.txt (file name)\n",
+        "Choose another alias for \"Quxon\". Not used here: ",
+        "✗ Spelling \"QuXon\" is not covered, once\n    odd.txt:1\n",
+        "      [[terms]]\n      real = \"QuXon\"\n      alias = \"MuXon\"\n      exact = true\n",
+        "same name as muxon.txt\n    quxon.txt (file name)\n",
+        "3 problems to settle",
     ] {
         assert!(shown.contains(expected), "missing {expected:?} in {shown}");
     }
@@ -89,9 +91,10 @@ fn check_reports_everything_wrong_with_the_configuration_at_once() {
     );
     let shown = check(2);
     for expected in [
-        "line 2:",
+        "  2 │ real = Quxon",
         "share the alias \"Same\"",
-        "line 11: unknown field `hidden`",
+        "✗ Unknown field `hidden`",
+        " 11 │ hidden = []",
         "\"a{b\"",
         "files.seed: \"/etc\"",
         "\"src\" is not a repository",
@@ -108,5 +111,53 @@ fn check_reports_everything_wrong_with_the_configuration_at_once() {
     );
     let shown = check(2);
     assert!(shown.contains("share the alias \"Same\""), "{shown}");
-    assert!(shown.contains("README.md:3: already contains the alias \"Made\""), "{shown}");
+    assert!(
+        shown.contains("Alias \"Made\" is already used here, once\n    README.md:3\n"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn what_check_proposes_settles_the_problem() {
+    let sample = Sample::new();
+    let check =
+        |code| text(&sample.greybox(&["check"]).assert().code(code).get_output().stdout.clone());
+    let config = |text: &str| write(&sample.root(), ".greybox/config.toml", text);
+
+    // With only the real name, aliases are proposed.
+    config("[[terms]]\nreal = \"Quxon\"\n");
+    let shown = check(2);
+    let proposal = shown.split("For example: ").nth(1).unwrap_or_else(|| panic!("{shown}"));
+    let alias = proposal.split([',', '\n']).next().unwrap().to_owned();
+    let term = format!("[[terms]]\nreal = \"Quxon\"\nalias = \"{alias}\"\n");
+    config(&term);
+    check(0);
+
+    // The entry for an odd spelling can be pasted.
+    write(&sample.root(), "odd.txt", "QuXon and qUXON\n");
+    let shown = check(1);
+    let entries: Vec<&str> = shown.lines().filter_map(|line| line.strip_prefix("      ")).collect();
+    assert_eq!(entries.len(), 8, "{shown}");
+    config(&format!("{term}{}\n", entries.join("\n")));
+    check(0);
+
+    // An alias in use is not proposed.
+    write(&sample.root(), "used.txt", format!("x{alias}x"));
+    let shown = check(1);
+    let proposals = shown.split("Not used here: ").nth(1).unwrap();
+    assert!(!proposals.lines().next().unwrap().contains(&alias), "{shown}");
+}
+
+#[test]
+fn check_can_list_every_place() {
+    let sample = Sample::new();
+    for number in 10..30 {
+        write(&sample.root(), &format!("notes/{number}.md"), "Muxon\n");
+    }
+    let check = |arguments: &[&str]| {
+        text(&sample.greybox(arguments).assert().code(1).get_output().stdout.clone())
+    };
+    let short = check(&["check"]);
+    assert!(short.contains("notes/17.md:1\n    ... and 12 more files\n"), "{short}");
+    assert!(check(&["check", "--all"]).contains("notes/29.md:1\n"));
 }

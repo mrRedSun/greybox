@@ -120,7 +120,7 @@ impl Sample {
         let mut line = String::new();
         let output = process.stdout.take().unwrap();
         std::io::BufRead::read_line(&mut std::io::BufReader::new(output), &mut line).unwrap();
-        assert!(line.starts_with("Mounted"), "{line}");
+        assert!(line.contains("Mounted"), "{line}");
         Mount { process, view }
     }
 }
