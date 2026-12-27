@@ -7,6 +7,10 @@ greybox replaces names. It does not disguise a project.
 - **Knowledge.** Distinctive features, texts, algorithms or colours can be
   recognised without a name. If the code is public, a web search for one line
   finds it.
+- **Checksums.** A hash, signature or test vector that was computed with a name
+  confirms a guess. In a trial, an agent recovered a name by trying words until
+  such a value matched. Hide these files. Tests that use them fail in the
+  sandbox, because the names differ there.
 - **Pictures.** Names drawn in images, fonts, videos and PDF files are not
   found. `greybox check` lists such files; replace or hide them.
 - **Compressed or encoded text.** A term inside an archive, a Base64 string or

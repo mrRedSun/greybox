@@ -76,7 +76,7 @@ fn init_sets_up_once_and_keeps_the_configuration() {
     assert!(
         sample
             .read(".greybox/config.toml")
-            .contains("real = \"dyson-app\"")
+            .contains("Found: \"dyson-app\"")
     );
     assert!(
         sample

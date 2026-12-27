@@ -10,7 +10,13 @@
   repository is translated too. An interactive terminal is left as it is.
 - A task with a spelling that no term covers is refused.
 - The exit code of the command is passed on.
-- The command has no time limit. Set one in the agent or with `timeout`.
+- The command has no time limit. Set one with `timeout`, which ends the agent
+  and unmounts the view. What was written until then stays:
+  `timeout 30m greybox run -- ...`
+- Many agents print nothing until they are done. `git status` in the checkout
+  shows progress, since edits arrive at once.
+- `greybox run -- cat README.md` shows the real names, because output is
+  translated back. To see what the agent sees, use `greybox mount`.
 
 The sandbox is the approval boundary, so start the agent in its mode without
 permission questions; nobody is there to answer them. Tell the agent to use
@@ -51,6 +57,7 @@ Example that was tested, for the Antigravity CLI (`agy`):
     [run]
     home = [
       "~/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+      "~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session",
       "~/.gemini/antigravity-cli/cache/onboarding.json",
       "~/.gemini/antigravity-cli/settings.json",
     ]
@@ -59,8 +66,9 @@ Example that was tested, for the Antigravity CLI (`agy`):
     greybox run -- agy --no-server --dangerously-skip-permissions \
       --print-timeout 30m --print "$(cat task.md)" </dev/null
 
-If the agent consists of more than one file below your home directory, name its
-directory in `run.tools`.
+A program below your home directory is available when it is the command itself
+and a single file. If it consists of several files, or is to be called by
+another program, name its directory in `run.tools`.
 
 ## Dependencies and build output
 

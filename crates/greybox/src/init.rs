@@ -104,7 +104,7 @@ pub fn init(start: &Path) -> Result<()> {
     for name in suggestions(&root) {
         write!(
             suggested,
-            "#\n# Suggested: [[terms]] with real = {name:?}\n"
+            "#\n# Found: {name:?}. Use the distinctive part of it as a term.\n"
         )?;
     }
     if write_new(

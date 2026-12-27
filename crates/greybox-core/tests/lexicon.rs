@@ -71,6 +71,24 @@ fn an_exact_term_leaves_similar_words_alone() {
 }
 
 #[test]
+fn other_spellings_of_an_exact_term_are_pointed_out() {
+    let terms = [TermSpec {
+        exact: true,
+        ..spec("dsn-", "mzn-")
+    }];
+    let lexicon = Lexicon::compile(&terms).unwrap();
+    let found = |line, text: &str| (line, text.to_owned());
+    assert_eq!(
+        lexicon.near_reals("dsn-a\ntest_dsn_b DSN_C\nwords dsn. adsn_x"),
+        [found(2, "_dsn_"), found(2, "DSN_")]
+    );
+    assert_eq!(
+        lexicon.near_aliases("dsn-a test_mzn_plan"),
+        [found(1, "_mzn_")]
+    );
+}
+
+#[test]
 fn finds_terms_inside_binary_data() {
     let wide: Vec<u8> = "xDYSONx"
         .encode_utf16()

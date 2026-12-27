@@ -15,17 +15,19 @@ you do that step for the first time.
 1. **Map.** Without `.greybox/config.toml`, run `greybox init`. Read
    `greybox guide config`, then list every name that identifies the project,
    its owner, products and hosts. Ask the user to confirm the terms and aliases
-   the first time. Done when `greybox check` says "Ready" and you have looked at
-   each image it lists.
+   the first time. Done when `greybox check` says "Ready", each image and each
+   similar spelling it lists is settled, and a search for every name you listed
+   finds only covered spellings.
 2. **Clear the ground.** Commit or stash unrelated changes, in submodules and
-   nested clones too, or work in a Git worktree. Done when `git status` is empty
-   in each, or you have written down what was there.
+   nested clones too, or work in a Git worktree. The files of greybox itself may
+   stay uncommitted. Done when nothing else is, or you have written down what was
+   there.
 3. **Brief.** Read `greybox guide brief`. Write the whole task into a file
    outside the repository: goal, context copied from issues, scope, checks,
    report. Done when someone with only the files and this text could finish it.
 4. **Run.** Read `greybox guide run`. Start the agent without permission
    questions and with a time limit:
-   `greybox run -- <agent command> "$(cat task.md)"`. Its report comes back with the
+   `timeout 30m greybox run -- <agent command> "$(cat task.md)"`. Its report comes back with the
    real names.
 5. **Review.** Read `greybox guide verify`. Run `greybox verify`, read every
    changed line, and run the project's checks in the real checkout. Done when

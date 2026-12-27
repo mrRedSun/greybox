@@ -64,6 +64,47 @@ fn changes(project: &Project) -> Result<Vec<Changes>> {
     Ok(all)
 }
 
+/// Lines that are new since the last commit and resemble an alias.
+fn resembling(project: &Project, changes: &[Changes]) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    for repository in changes {
+        for (_, path) in &repository.files {
+            let absolute = project.tree.root().join(path);
+            if !absolute.is_file() || project.tree.place(path, false) != Place::Shared {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&absolute) else {
+                continue;
+            };
+            let mut near = project.lexicon.near_aliases(&text);
+            if near.is_empty() {
+                continue;
+            }
+            let mut version = std::ffi::OsString::from("HEAD:./");
+            version.push(path.strip_prefix(&repository.prefix)?);
+            let committed = Command::new("git")
+                .arg("-C")
+                .arg(project.tree.root().join(&repository.prefix))
+                .arg("show")
+                .arg(version)
+                .output()
+                .context("git could not be started")?;
+            let before = String::from_utf8_lossy(&committed.stdout).into_owned();
+            let old: std::collections::HashSet<&str> = before.lines().collect();
+            near.retain(|(line, _)| {
+                text.lines()
+                    .nth(line.saturating_sub(1))
+                    .is_some_and(|line| !old.contains(line))
+            });
+            found.extend(
+                near.into_iter()
+                    .map(|(line, word)| format!("{}:{line}: {word:?}", path.display())),
+            );
+        }
+    }
+    Ok(found)
+}
+
 fn untranslated(project: &Project, changes: &[Changes]) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     for (_, path) in changes.iter().flat_map(|repository| &repository.files) {
@@ -206,6 +247,16 @@ pub fn verify(start: &Path, name: &str) -> Result<bool> {
         section(&title, lines);
     }
 
+    let unseen = changes
+        .iter()
+        .flat_map(|repository| &repository.files)
+        .filter(|(_, path)| project.tree.place(path, false) == Place::Hidden)
+        .map(|(kind, path)| format!("{kind:2} {}", path.display()));
+    section(
+        "Uncommitted, but hidden from the sandbox, so not its work:",
+        unseen,
+    );
+
     let mapping = check::check(&project)?.findings;
     let journal = std::fs::read_to_string(state.journal()).unwrap_or_default();
     let mut notes: Vec<String> = journal.lines().map(str::to_owned).collect();
@@ -228,6 +279,10 @@ pub fn verify(start: &Path, name: &str) -> Result<bool> {
         section(
             "Names that did not translate back; correct them in these files:",
             mapping.iter().map(ToString::to_string),
+        ),
+        section(
+            "New lines with something that resembles an alias; the real form may differ:",
+            resembling(&project, &changes)?,
         ),
         section(
             "Changed binary or large files that contain an alias; they are never translated:",

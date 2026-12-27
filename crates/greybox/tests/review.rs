@@ -68,6 +68,32 @@ fn each_problem_is_reported() {
 }
 
 #[test]
+fn a_changed_separator_of_an_exact_alias_is_noticed() {
+    let sample = Sample::new();
+    common::write(&sample.root(), "clones/plan.txt", "ds-basic\nold mz_line\n");
+    git(&sample.root().join("clones"), &["add", "-A"]);
+    git(&sample.root().join("clones"), &["commit", "-qm", "plan"]);
+    sample.configure("[[terms]]\nreal = \"ds-\"\nalias = \"mz-\"\nexact = true\n");
+    sandboxed(
+        &sample,
+        "echo 'def test_mz_pro(): mz-pro' >> clones/plan.txt",
+    );
+    assert!(
+        sample
+            .read("clones/plan.txt")
+            .ends_with("test_mz_pro(): ds-pro\n")
+    );
+    let shown = verify(&sample, 1);
+    assert!(shown.contains("resembles an alias"), "{shown}");
+    assert!(shown.contains("  clones/plan.txt:3: \"_mz_\"\n"), "{shown}");
+    assert!(!shown.contains("plan.txt:2"), "{shown}");
+    assert!(
+        shown.contains("so not its work:\n  ?? .greybox/config.toml"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn ignored_directories_work_directly_and_survive_until_cleaned() {
     let sample = Sample::new();
     sandboxed(

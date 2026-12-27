@@ -74,6 +74,8 @@ pub struct Report {
     pub hidden: Vec<PathBuf>,
     /// Visible files whose content only a person or a vision model can judge.
     pub review: Vec<PathBuf>,
+    /// Places that resemble an exact term but are shown unchanged.
+    pub similar: Vec<String>,
     /// Number of translated text files.
     pub text_files: usize,
 }
@@ -124,6 +126,13 @@ fn check_file(project: &Project, path: &Path, report: &mut Report) -> Result<()>
     match inspection {
         Inspection::Text(text) => {
             report.text_files += 1;
+            report.similar.extend(
+                project
+                    .lexicon
+                    .near_reals(&text)
+                    .into_iter()
+                    .map(|(line, found)| format!("{}:{line}: {found:?}", path.display())),
+            );
             let conflicts = project.lexicon.audit(&text);
             report.findings.extend(
                 conflicts
@@ -208,18 +217,30 @@ pub fn check(project: &Project) -> Result<Report> {
         total.findings.extend(part.findings);
         total.hidden.extend(part.hidden);
         total.review.extend(part.review);
+        total.similar.extend(part.similar);
         total.text_files += part.text_files;
     }
     Ok(total)
 }
 
-fn print_list(title: &str, paths: &[PathBuf]) {
-    if !paths.is_empty() {
+fn print_list(title: &str, lines: &[String]) {
+    const MOST: usize = 40;
+    if !lines.is_empty() {
         say(format_args!("\n{title}"));
-        for path in paths {
-            say(format_args!("  {}", path.display()));
-        }
     }
+    for line in lines.iter().take(MOST) {
+        say(format_args!("  {line}"));
+    }
+    if lines.len() > MOST {
+        say(format_args!("  ... and {} more", lines.len() - MOST));
+    }
+}
+
+fn names(paths: &[PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect()
 }
 
 /// Prints a report for people and agents.
@@ -244,15 +265,23 @@ pub fn print(project: &Project, report: &Report) {
     }
     print_list(
         "Hidden, because they contain a term but cannot be translated:",
-        &report.hidden,
+        &names(&report.hidden),
     );
     print_list(
         "Visible, but only a look can tell whether they show a brand:",
-        &report.review,
+        &names(&report.review),
+    );
+    if report.review.is_empty() {
+        say("
+No images or archives to look at.");
+    }
+    print_list(
+        "Shown unchanged, but similar to an exact term; add those that tell something:",
+        &report.similar,
     );
     if report.findings.is_empty() {
         say(format_args!(
-            "\nReady: every file translates back to its original."
+            "\nReady: every file translates back to its original. Names that no term covers stay visible."
         ));
         return;
     }

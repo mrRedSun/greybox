@@ -107,6 +107,8 @@ pub struct Lexicon {
     from_real: AhoCorasick,
     from_alias: AhoCorasick,
     any_real: AhoCorasick,
+    like_real: AhoCorasick,
+    like_alias: AhoCorasick,
 }
 
 fn usable(term: &str) -> bool {
@@ -125,6 +127,36 @@ fn table(patterns: &[String]) -> Result<AhoCorasick, LexiconError> {
         .match_kind(MatchKind::LeftmostLongest)
         .build(patterns)
         .map_err(|error| LexiconError::Table(error.to_string()))
+}
+
+/// Finds the core of exact terms, so `acm` for `acm_`, in any letter case.
+fn cores<'a>(terms: impl Iterator<Item = &'a String>) -> Result<AhoCorasick, LexiconError> {
+    let cores = terms.map(|term| term.trim_matches(|end: char| !end.is_alphanumeric()));
+    AhoCorasick::builder()
+        .ascii_case_insensitive(true)
+        .match_kind(MatchKind::LeftmostLongest)
+        .build(cores)
+        .map_err(|error| LexiconError::Table(error.to_string()))
+}
+
+/// Occurrences of a core as a word of its own, joined to something by a hyphen
+/// or an underscore.
+fn joined(core: &AhoCorasick, text: &str) -> Vec<(usize, String)> {
+    let joins = |side: Option<char>| matches!(side, Some('-' | '_'));
+    let ends = |side: Option<char>| !side.is_some_and(char::is_alphanumeric);
+    core.find_iter(text)
+        .filter_map(|found| {
+            let before = text.get(..found.start())?.chars().next_back();
+            let after = text.get(found.end()..)?.chars().next();
+            let whole = ends(before) && ends(after) && (joins(before) || joins(after));
+            whole.then(|| {
+                let sides = [before, after].map(|side| side.filter(|_| joins(side)));
+                let [left, right] = sides.map(|side| side.map_or_default(String::from));
+                let word = text.get(found.range()).unwrap_or_default();
+                (line_at(text, found.start()), format!("{left}{word}{right}"))
+            })
+        })
+        .collect()
 }
 
 fn utf16(text: &str) -> Vec<u8> {
@@ -211,6 +243,18 @@ impl Lexicon {
             from_real: table(&reals)?,
             from_alias: table(&aliases)?,
             any_real,
+            like_real: cores(
+                specs
+                    .iter()
+                    .filter(|spec| spec.exact)
+                    .map(|spec| &spec.real),
+            )?,
+            like_alias: cores(
+                specs
+                    .iter()
+                    .filter(|spec| spec.exact)
+                    .map(|spec| &spec.alias),
+            )?,
             reals,
             aliases,
         })
@@ -244,6 +288,20 @@ impl Lexicon {
                     .map(|alias| (line_at(text, found.start()), alias.to_owned()))
             })
             .collect()
+    }
+
+    /// Finds what the sandbox would see of `text` that resembles an exact term
+    /// without being covered by it, such as `ACM-` when only `acm_` is listed.
+    #[must_use]
+    pub fn near_reals(&self, text: &str) -> Vec<(usize, String)> {
+        joined(&self.like_real, &self.disguise(text))
+    }
+
+    /// Finds what resembles the alias of an exact term in a real text, such as
+    /// `nrt-` when the alias is `nrt_`.
+    #[must_use]
+    pub fn near_aliases(&self, text: &str) -> Vec<(usize, String)> {
+        joined(&self.like_alias, text)
     }
 
     /// Whether bytes contain an alias.

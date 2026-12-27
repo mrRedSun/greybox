@@ -20,7 +20,11 @@ the task, and the repository's own path.
     exact = true
 
 With `exact = true`, a term covers this spelling only. Use it for abbreviations
-and for odd spellings that `check` reports, such as `ACMEcloud`.
+and for odd spellings that `check` reports, such as `ACMEcloud`. Each form needs
+an entry: `acm_`, `acm-` and `ACM_` are three terms. List all forms that the
+language of the project suggests, even if only one occurs now: an agent turns
+`nrt-pro` into `test_nrt_pro` when it needs an identifier. `check` and `verify`
+point out forms that are not covered.
 
 How to choose terms:
 
@@ -32,6 +36,8 @@ How to choose terms:
   database tables, HTTP headers. Enter them as exact terms.
 - Look at logos as code, too: an SVG path or a component named after the
   picture tells what the name was. Hide or replace such files.
+- Use the distinctive part alone: `Acme`, not `acme-billing-service`. It then
+  covers all names that are built with it.
 - Terms are matched inside longer words. A short term such as `art` also hits
   `start`; use a longer or an exact form.
 
