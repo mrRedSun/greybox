@@ -296,7 +296,7 @@ No images or archives to look at.");
         return;
     }
     say(format_args!(
-        "\nProblems in {} places. Choose another alias, add a spelling as its own term with exact = true, \
+        "\nProblems: {}. Choose another alias, add a spelling as its own term with exact = true, \
          or hide the file, in {}:",
         report.findings.len(),
         crate::project::CONFIG_FILE
