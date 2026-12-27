@@ -83,18 +83,33 @@ fn finds_terms_inside_binary_data() {
 }
 
 #[test]
-fn refuses_contradicting_terms() {
-    let compile = |specs: &[TermSpec]| Lexicon::compile(specs).unwrap_err();
-    assert!(matches!(
-        compile(&[spec("Quxon", "Box"), spec("Acme", "box")]),
-        LexiconError::SharedAlias { .. }
-    ));
-    assert!(matches!(compile(&[spec("art", "Partner")]), LexiconError::AliasRevealsReal { .. }));
-    assert!(matches!(compile(&[spec("a", "Box")]), LexiconError::Unusable(_)));
-    assert!(matches!(
-        compile(&[spec("Acme", "Box"), spec("Acme", "Crate")]),
-        LexiconError::Repeated(_)
-    ));
+fn names_all_contradicting_terms() {
+    let terms = [
+        spec("Quxon", "Box"),
+        spec("Acme", "box"),
+        spec("art", "Partner"),
+        spec("a", "Crate"),
+        spec("Acme", "Tin"),
+        spec("Good", "Fine"),
+    ];
+    let shared = LexiconError::SharedAlias {
+        first: "Quxon".into(),
+        second: "Acme".into(),
+        alias: "box".into(),
+    };
+    let revealing = LexiconError::AliasRevealsReal { alias: "Partner".into(), real: "art".into() };
+    assert_eq!(
+        Lexicon::compile(&terms).unwrap_err(),
+        [
+            LexiconError::Unusable("a".into()),
+            LexiconError::Repeated("Acme".into()),
+            shared,
+            revealing
+        ]
+    );
+    let sound = Lexicon::sound(&terms);
+    assert_eq!(sound, [spec("Quxon", "Box"), spec("Acme", "Tin"), spec("Good", "Fine")]);
+    assert!(Lexicon::compile(&sound).is_ok());
 }
 
 proptest! {

@@ -21,6 +21,20 @@ pub struct Project {
     pub tree: Tree,
 }
 
+/// The outcome of reading a configuration.
+#[derive(Debug)]
+pub enum Draft {
+    /// It can be used.
+    Ready(Project),
+    /// It has to be corrected.
+    Faulty {
+        /// All problems, one line each.
+        problems: Vec<String>,
+        /// The project with the terms that are right, if only terms are wrong.
+        readable: Option<Project>,
+    },
+}
+
 /// A shared path and what it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -46,22 +60,59 @@ pub fn find_root(start: &Path) -> Result<PathBuf> {
 }
 
 impl Project {
-    /// Loads the project that contains `start`.
+    /// Loads the project that contains `start`, or says everything that is
+    /// wrong with its configuration.
     ///
     /// # Errors
-    /// When the configuration is missing or invalid, or has no terms.
-    pub fn load(start: &Path) -> Result<Self> {
+    /// When the configuration is missing, or a file cannot be read.
+    pub fn draft(start: &Path) -> Result<Draft> {
         let root = find_root(start)?;
         let file = root.join(CONFIG_FILE);
         let text = std::fs::read_to_string(&file)
             .with_context(|| format!("cannot read {}", file.display()))?;
-        let config = Config::parse(&text).with_context(|| format!("in {}", file.display()))?;
-        if config.terms.is_empty() {
-            bail!("{} has no [[terms]] yet; see `greybox guide config`", file.display());
+        let (config, errors) = Config::read(&text);
+        let mut problems: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        if config.terms.is_empty() && problems.is_empty() {
+            problems.push("there are no [[terms]] yet; see `greybox guide config`".to_owned());
         }
-        let lexicon = Lexicon::compile(&config.terms)?;
-        let tree = Tree::open(&root, Curtain::new(&config)?, &config.repos.include)?;
-        Ok(Self { config, lexicon, tree })
+        let strangers =
+            config.repos.include.iter().filter(|path| !root.join(path).join(".git").exists());
+        problems
+            .extend(strangers.map(|path| format!("repos.include: {path:?} is not a repository")));
+        let curtain = Curtain::new(&config);
+        let curtain = curtain
+            .map_err(|errors| problems.extend(errors.iter().map(ToString::to_string)))
+            .ok()
+            // Without all rules, hidden files would be searched as well.
+            .filter(|_| problems.is_empty());
+        let lexicon = Lexicon::compile(&config.terms).or_else(|errors| {
+            problems.extend(errors.iter().map(ToString::to_string));
+            Lexicon::compile(&Lexicon::sound(&config.terms))
+        });
+        let project = match (curtain, lexicon) {
+            (Some(curtain), Ok(lexicon)) => {
+                let tree = Tree::open(&root, curtain, &config.repos.include)?;
+                Some(Self { config, lexicon, tree })
+            }
+            (None, _) | (_, Err(_)) => None,
+        };
+        Ok(match project {
+            Some(project) if problems.is_empty() => Draft::Ready(project),
+            readable => Draft::Faulty { problems, readable },
+        })
+    }
+
+    /// Loads the project that contains `start`.
+    ///
+    /// # Errors
+    /// When the configuration is missing or has a problem. All are named.
+    pub fn load(start: &Path) -> Result<Self> {
+        match Self::draft(start)? {
+            Draft::Ready(project) => Ok(project),
+            Draft::Faulty { problems, .. } => {
+                bail!("{CONFIG_FILE} has to be corrected:\n  {}", problems.join("\n  "))
+            }
+        }
     }
 
     /// Lists all shared paths, sorted.

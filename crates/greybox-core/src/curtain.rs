@@ -34,8 +34,8 @@ impl Curtain {
     /// Compiles the visibility rules of a configuration.
     ///
     /// # Errors
-    /// When a pattern is malformed.
-    pub fn new(config: &Config) -> Result<Self, CurtainError> {
+    /// All patterns that are malformed.
+    pub fn new(config: &Config) -> Result<Self, Vec<CurtainError>> {
         let skills = config.skills.hide.iter().map(|name| format!("**/skills/{name}"));
         let patterns = HIDDEN_BY_DEFAULT
             .iter()
@@ -43,16 +43,20 @@ impl Curtain {
             .chain(skills)
             .chain(config.files.hide.iter().cloned());
         let mut builder = GitignoreBuilder::new("");
-        for pattern in patterns {
-            let failed = |error: ignore::Error| CurtainError {
-                pattern: pattern.clone(),
-                reason: error.to_string(),
-            };
-            builder.add_line(None, &pattern).map_err(failed)?;
+        let failed = |pattern: String, error: &ignore::Error| CurtainError {
+            pattern,
+            reason: error.to_string(),
+        };
+        let malformed: Vec<CurtainError> = patterns
+            .filter_map(|pattern| {
+                let error = builder.add_line(None, &pattern).err()?;
+                Some(failed(pattern, &error))
+            })
+            .collect();
+        if !malformed.is_empty() {
+            return Err(malformed);
         }
-        let patterns = builder
-            .build()
-            .map_err(|error| CurtainError { pattern: String::new(), reason: error.to_string() })?;
+        let patterns = builder.build().map_err(|error| vec![failed(String::new(), &error)])?;
         Ok(Self { patterns })
     }
 
@@ -97,7 +101,7 @@ mod tests {
     use crate::config::Config;
 
     fn curtain(text: &str) -> Curtain {
-        Curtain::new(&Config::parse(text).unwrap()).unwrap()
+        Curtain::new(&Config::read(text).0).unwrap()
     }
 
     #[test]

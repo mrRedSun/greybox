@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-28)
 
+- `greybox check` reports everything that is wrong at once, also in the configuration, with line numbers.
 - `greybox check` also reports a missing file that `files.replace` should show.
 
 ## 0.1.0 (2026-12-27)
