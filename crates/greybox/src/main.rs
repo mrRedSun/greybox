@@ -24,7 +24,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use crate::out::tell;
-use crate::project::Project;
+use crate::project::{Draft, Project};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -92,7 +92,13 @@ fn execute(cli: &Cli) -> Result<ExitCode> {
     match &cli.command {
         Command::Init => init::init(&cli.root)?,
         Command::Check => {
-            let project = Project::load(&cli.root)?;
+            let project = match Project::draft(&cli.root)? {
+                Draft::Ready(project) => project,
+                Draft::Faulty { problems, readable } => {
+                    check::print_faults(&problems, readable.as_ref())?;
+                    return Ok(ExitCode::from(2));
+                }
+            };
             let report = check::check(&project)?;
             check::print(&project, &report);
             if !report.findings.is_empty() {

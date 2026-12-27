@@ -75,3 +75,38 @@ fn init_sets_up_once_and_keeps_the_configuration() {
     assert!(sample.read(".greybox/config.toml").contains("Muxon"));
     sample.greybox(&["check"]).assert().success();
 }
+
+#[test]
+fn check_reports_everything_wrong_with_the_configuration_at_once() {
+    let sample = Sample::new();
+    let config = |text: &str| write(&sample.root(), ".greybox/config.toml", text);
+    let check =
+        |code| text(&sample.greybox(&["check"]).assert().code(code).get_output().stdout.clone());
+    config(
+        "[[terms]]\nreal = Quxon\nalias = \"Muxon\"\n[[terms]]\nreal = \"One\"\nalias = \"Same\"\n\
+         [[terms]]\nreal = \"Two\"\nalias = \"Same\"\n[files]\nhidden = []\nhide = [\"a{b\"]\n\
+         seed = [\"/etc\"]\n[repos]\ninclude = [\"src\"]\n",
+    );
+    let shown = check(2);
+    for expected in [
+        "line 2:",
+        "share the alias \"Same\"",
+        "line 11: unknown field `hidden`",
+        "\"a{b\"",
+        "files.seed: \"/etc\"",
+        "\"src\" is not a repository",
+    ] {
+        assert!(shown.contains(expected), "missing {expected:?} in {shown}");
+    }
+    let refused = sample.greybox(&["run", "--", "true"]).assert().code(2);
+    assert!(text(&refused.get_output().stderr).contains("share the alias"));
+
+    // With only terms wrong, the aliases of the others are looked up already.
+    config(
+        "[[terms]]\nreal = \"Quxon\"\nalias = \"Made\"\n[[terms]]\nreal = \"One\"\nalias = \"Same\"\n\
+         [[terms]]\nreal = \"Two\"\nalias = \"Same\"\n",
+    );
+    let shown = check(2);
+    assert!(shown.contains("share the alias \"Same\""), "{shown}");
+    assert!(shown.contains("README.md:3: already contains the alias \"Made\""), "{shown}");
+}

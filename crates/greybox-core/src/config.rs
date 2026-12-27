@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::lexicon::TermSpec;
+use crate::reading;
 
 /// Text files above this size are treated like binary files.
 const DEFAULT_MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
@@ -12,9 +13,14 @@ const DEFAULT_MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 /// Why a configuration was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
-    /// Not valid TOML, or an unknown or mistyped key.
-    #[error("{0}")]
-    Syntax(String),
+    /// Not valid TOML, or an unknown, missing or mistyped key.
+    #[error("line {line}: {message}")]
+    Syntax {
+        /// Line number, starting at one.
+        line: usize,
+        /// What is wrong there.
+        message: String,
+    },
     /// A path that must stay inside the repository does not.
     #[error("{key}: {path:?} must be a relative path without '..'")]
     OutsideRepository {
@@ -34,8 +40,7 @@ pub enum ConfigError {
 }
 
 /// The parsed configuration.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
     /// Terms and their aliases.
     pub terms: Vec<TermSpec>,
@@ -135,46 +140,47 @@ fn climbs(path: &str) -> bool {
     path.split('/').any(|part| part == "..")
 }
 
-fn inside_repository(key: &'static str, path: &str) -> Result<(), ConfigError> {
-    if path.is_empty() || path.starts_with('/') || climbs(path) {
-        return Err(ConfigError::OutsideRepository { key, path: path.to_owned() });
-    }
-    Ok(())
+fn is_inside_repository(path: &str) -> bool {
+    !(path.is_empty() || path.starts_with('/') || climbs(path))
 }
 
-fn inside_home(key: &'static str, path: &str) -> Result<(), ConfigError> {
-    if path.strip_prefix("~/").is_none_or(str::is_empty) || climbs(path) {
-        return Err(ConfigError::OutsideHome { key, path: path.to_owned() });
-    }
-    Ok(())
+fn is_inside_home(path: &str) -> bool {
+    path.strip_prefix("~/").is_some_and(|rest| !rest.is_empty()) && !climbs(path)
+}
+
+/// Paths that lie outside the place their key allows.
+fn misplaced(config: &Config) -> Vec<ConfigError> {
+    let replace = &config.files.replace;
+    let in_repository = [
+        ("files.seed", config.files.seed.iter().collect::<Vec<_>>()),
+        ("files.replace.path", replace.iter().map(|replacement| &replacement.path).collect()),
+        ("files.replace.with", replace.iter().map(|replacement| &replacement.with).collect()),
+        ("repos.include", config.repos.include.iter().collect()),
+    ];
+    let in_home = [("run.home", &config.run.home), ("run.tools", &config.run.tools)];
+    let outside_repository = in_repository.into_iter().flat_map(|(key, paths)| {
+        paths
+            .into_iter()
+            .filter(|path| !is_inside_repository(path))
+            .map(move |path| ConfigError::OutsideRepository { key, path: path.clone() })
+    });
+    let outside_home = in_home.into_iter().flat_map(|(key, paths)| {
+        paths
+            .iter()
+            .filter(|path| !is_inside_home(path))
+            .map(move |path| ConfigError::OutsideHome { key, path: path.clone() })
+    });
+    outside_repository.chain(outside_home).collect()
 }
 
 impl Config {
-    /// Parses the text of a configuration file.
-    ///
-    /// # Errors
-    /// When the text is not valid TOML, has an unknown key, or names a path
-    /// outside the place its key allows.
-    pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let config: Self =
-            toml::from_str(text).map_err(|error| ConfigError::Syntax(error.to_string()))?;
-        for path in &config.files.seed {
-            inside_repository("files.seed", path)?;
-        }
-        for replacement in &config.files.replace {
-            inside_repository("files.replace.path", &replacement.path)?;
-            inside_repository("files.replace.with", &replacement.with)?;
-        }
-        for path in &config.repos.include {
-            inside_repository("repos.include", path)?;
-        }
-        for path in &config.run.home {
-            inside_home("run.home", path)?;
-        }
-        for path in &config.run.tools {
-            inside_home("run.tools", path)?;
-        }
-        Ok(config)
+    /// Reads the text of a configuration file, together with everything that
+    /// is wrong with it. The configuration then holds the parts that are right.
+    #[must_use]
+    pub fn read(text: &str) -> (Self, Vec<ConfigError>) {
+        let (config, mut errors) = reading::read(text);
+        errors.extend(misplaced(&config));
+        (config, errors)
     }
 }
 
@@ -182,29 +188,116 @@ impl Config {
 mod tests {
     use super::{Config, ConfigError};
 
+    fn errors(text: &str) -> Vec<String> {
+        Config::read(text).1.iter().map(ToString::to_string).collect()
+    }
+
     #[test]
     fn an_empty_file_gives_the_defaults() {
-        let config = Config::parse("").unwrap();
-        assert_eq!(config, Config::default());
+        let (config, errors) = Config::read("");
+        assert_eq!((&config, errors), (&Config::default(), Vec::new()));
         assert_eq!(config.files.max_text_bytes, 2_097_152);
     }
 
     #[test]
-    fn unknown_keys_are_refused() {
-        assert!(matches!(Config::parse("[files]\nhidden = []"), Err(ConfigError::Syntax(_))));
-        assert!(matches!(
-            Config::parse("[[terms]]\nreal = \"A1\"\nalias = \"B1\"\ncase = true"),
-            Err(ConfigError::Syntax(_))
-        ));
+    fn a_complete_file_is_read() {
+        let (config, errors) = Config::read(
+            "[[terms]]\nreal = \"A1\"\nalias = \"B1\"\n[[terms]]\nreal = \"a_\"\nalias = \"b_\"\n\
+             exact = true\n[files]\nhide = [\"x\"]\n[[files.replace]]\npath = \"a\"\nwith = \"b\"\n\
+             [run]\nset = { CI = \"1\" }\n",
+        );
+        assert_eq!(errors, Vec::new());
+        assert_eq!(config.terms.len(), 2);
+        assert!(config.terms.iter().any(|term| term.exact && term.alias == "b_"));
+        assert_eq!((config.files.hide.len(), config.files.replace.len()), (1, 1));
+        assert_eq!(config.run.set.len(), 1);
+        assert!(config.run.direct_ignored);
+    }
+
+    #[test]
+    fn every_error_is_reported_and_the_rest_is_kept() {
+        let text = "\
+[[terms]]
+real = \"Acme\"
+alias = \"Norv\"
+case = true
+sort = 1
+
+[[terms]]
+real = \"Other\"
+
+[files]
+hidden = []
+hide = [\"docs\", 1, 2]
+seed = [\"../x\", \"/etc\"]
+
+[[files.replace]]
+path = \"a\"
+
+[run]
+home = [\"/etc/passwd\"]
+
+[extra]
+";
+        let found = errors(text);
+        for expected in [
+            "line 4: unknown field `case`",
+            "line 5: unknown field `sort`",
+            "line 7: this term has no `alias`",
+            "line 11: unknown field `hidden`",
+            "line 12: invalid type: integer `1`",
+            "line 12: invalid type: integer `2`",
+            "line 15: missing field `with`",
+            "line 21: unknown section `extra`",
+            "files.seed: \"../x\"",
+            "files.seed: \"/etc\"",
+            "run.home: \"/etc/passwd\"",
+        ] {
+            assert!(
+                found.iter().any(|error| error.starts_with(expected)),
+                "{expected}: {found:#?}"
+            );
+        }
+        assert_eq!(found.len(), 11, "{found:#?}");
+        assert_eq!(Config::read(text).0.terms.len(), 1);
+    }
+
+    #[test]
+    fn single_brackets_are_explained() {
+        for text in [
+            "[terms]\nreal = \"A1\"\nalias = \"B1\"\n",
+            "[terms]\nreal = \"A1\"\nalias = \"B1\"\n[terms]\nreal = \"A2\"\nalias = \"B2\"\n",
+        ] {
+            let found = errors(text);
+            assert_eq!(found.len(), text.matches("[terms]").count(), "{found:#?}");
+            assert!(found.iter().all(|error| error.contains("write [[terms]]")), "{found:#?}");
+        }
+    }
+
+    #[test]
+    fn errors_of_the_syntax_come_together() {
+        let text = "[[terms]]\nreal = Acme\nalias = \"Norv\"\n\n[[terms]]\nreal = \"Other\nalias = \"Olt\"\n";
+        let (_, found) = Config::read(text);
+        let lines: Vec<usize> = found
+            .iter()
+            .filter_map(|error| match error {
+                ConfigError::Syntax { line, .. } => Some(*line),
+                ConfigError::OutsideRepository { .. } | ConfigError::OutsideHome { .. } => None,
+            })
+            .collect();
+        assert_eq!(lines, [2, 6], "{found:#?}");
+
+        // A term without an error of its own is still looked at.
+        let text = "[[terms]]\nreal = Acme\n\n[[terms]]\nreal = \"Other\"\n";
+        let found = errors(text);
+        assert!(found.contains(&"line 4: this term has no `alias`".to_owned()), "{found:#?}");
+        assert_eq!(found.len(), 2, "{found:#?}");
     }
 
     #[test]
     fn paths_stay_where_they_belong() {
-        for text in ["[files]\nseed = [\"../x\"]", "[files]\nseed = [\"/etc\"]"] {
-            assert!(matches!(Config::parse(text), Err(ConfigError::OutsideRepository { .. })));
-        }
-        for text in ["[run]\nhome = [\"/etc/passwd\"]", "[run]\ntools = [\"~/a/../../b\"]"] {
-            assert!(matches!(Config::parse(text), Err(ConfigError::OutsideHome { .. })));
+        for text in ["[repos]\ninclude = [\"\"]", "[run]\ntools = [\"~/a/../../b\"]"] {
+            assert_eq!(errors(text).len(), 1, "{text}");
         }
     }
 }

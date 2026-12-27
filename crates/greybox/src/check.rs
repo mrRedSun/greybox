@@ -1,6 +1,6 @@
 //! Proof that the mapping can be reversed for the whole repository.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -35,34 +35,58 @@ enum Problem {
     NothingToReplace,
 }
 
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (place, kind) = match self {
+            Self::Text(kind) => ("", kind),
+            Self::Name(kind) => ("file name: ", kind),
+            Self::SameName(other) => {
+                return write!(f, "gets the same name as {}", other.display());
+            }
+            Self::NothingToReplace => {
+                return write!(f, "listed in files.replace, but it does not exist");
+            }
+            Self::NameNotText => return write!(f, "the file name is not valid UTF-8"),
+        };
+        match kind {
+            ConflictKind::AliasPresent(alias) => {
+                write!(f, "{place}already contains the alias {alias:?}")
+            }
+            ConflictKind::Uncovered(found) => {
+                write!(f, "{place}the spelling {found:?} is not covered")
+            }
+            ConflictKind::Irreversible => {
+                write!(f, "{place}does not translate back to the original; terms overlap here")
+            }
+        }
+    }
+}
+
+impl Problem {
+    fn is_alias(&self) -> bool {
+        matches!(
+            self,
+            Self::Text(ConflictKind::AliasPresent(_)) | Self::Name(ConflictKind::AliasPresent(_))
+        )
+    }
+
+    /// Whether one change of the configuration settles it in all places.
+    fn is_common(&self) -> bool {
+        self.is_alias()
+            || matches!(
+                self,
+                Self::Text(ConflictKind::Uncovered(_)) | Self::Name(ConflictKind::Uncovered(_))
+            )
+    }
+}
+
 impl fmt::Display for Finding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.path.display())?;
         if let Some(line) = self.line {
             write!(f, ":{line}")?;
         }
-        let (place, kind) = match &self.problem {
-            Problem::Text(kind) => ("", kind),
-            Problem::Name(kind) => ("file name: ", kind),
-            Problem::SameName(other) => {
-                return write!(f, ": gets the same name as {}", other.display());
-            }
-            Problem::NothingToReplace => {
-                return write!(f, ": listed in files.replace, but it does not exist");
-            }
-            Problem::NameNotText => return write!(f, ": the file name is not valid UTF-8"),
-        };
-        match kind {
-            ConflictKind::AliasPresent(alias) => {
-                write!(f, ": {place}already contains the alias {alias:?}")
-            }
-            ConflictKind::Uncovered(found) => {
-                write!(f, ": {place}the spelling {found:?} is not covered")
-            }
-            ConflictKind::Irreversible => {
-                write!(f, ": {place}does not translate back to the original; terms overlap here")
-            }
-        }
+        write!(f, ": {}", self.problem)
     }
 }
 
@@ -236,7 +260,6 @@ fn names(paths: &[PathBuf]) -> Vec<String> {
 
 /// Prints a report for people and agents.
 pub fn print(project: &Project, report: &Report) {
-    const MOST: usize = 100;
     let repositories = project.tree.prefixes();
     say(format_args!(
         "{} text files in {} {}",
@@ -270,15 +293,90 @@ No images or archives to look at.");
         return;
     }
     say(format_args!(
-        "\n{} problems. Choose another alias, add a spelling as its own term with exact = true, \
+        "\nProblems in {} places. Choose another alias, add a spelling as its own term with exact = true, \
          or hide the file, in {}:",
         report.findings.len(),
         crate::project::CONFIG_FILE
     ));
-    for finding in report.findings.iter().take(MOST) {
-        say(format_args!("  {finding}"));
+    for line in lines(&report.findings) {
+        say(format_args!("  {line}"));
     }
-    if report.findings.len() > MOST {
-        say(format_args!("  ... and {} more", report.findings.len() - MOST));
+}
+
+/// Every problem, but only the first places of one that occurs all over.
+fn lines(findings: &[Finding]) -> Vec<String> {
+    const PLACES: usize = 5;
+    let mut places: BTreeMap<String, usize> = BTreeMap::new();
+    let mut shown: Vec<String> = Vec::new();
+    for finding in findings {
+        let count = places.entry(finding.problem.to_string()).or_default();
+        *count += 1;
+        if *count <= PLACES || !finding.problem.is_common() {
+            shown.push(finding.to_string());
+        }
+    }
+    let common = findings.iter().filter(|finding| finding.problem.is_common());
+    let common: BTreeSet<String> = common.map(|finding| finding.problem.to_string()).collect();
+    shown.extend(
+        places
+            .iter()
+            .filter(|(problem, count)| **count > PLACES && common.contains(*problem))
+            .map(|(problem, count)| format!("... and {} more places: {problem}", count - PLACES)),
+    );
+    shown
+}
+
+/// Prints what is wrong with a configuration, and which aliases of its other
+/// terms are taken. Nothing else can be said before all terms are known.
+///
+/// # Errors
+/// When a file cannot be read.
+pub fn print_faults(problems: &[String], readable: Option<&Project>) -> Result<()> {
+    say(format_args!("{} has to be corrected:", crate::project::CONFIG_FILE));
+    for problem in problems {
+        say(format_args!("  {problem}"));
+    }
+    if let Some(project) = readable {
+        let mut findings = check(project)?.findings;
+        findings.retain(|finding| finding.problem.is_alias());
+        if !findings.is_empty() {
+            say("\nThese aliases are already used in the repository; choose others:");
+        }
+        for line in lines(&findings) {
+            say(format_args!("  {line}"));
+        }
+    }
+    say("\nThen run `greybox check` again. It looks at the spellings once the terms are right.");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use greybox_core::ConflictKind;
+
+    use super::{Finding, Problem, lines};
+
+    #[test]
+    fn a_frequent_problem_does_not_hide_others() {
+        let finding = |line, kind| Finding {
+            path: PathBuf::from("a"),
+            line: Some(line),
+            problem: Problem::Text(kind),
+        };
+        let mut findings: Vec<Finding> = (1..=200)
+            .map(|line| finding(line, ConflictKind::AliasPresent("Norv".into())))
+            .collect();
+        findings.push(finding(201, ConflictKind::Uncovered("aCme".into())));
+        findings.extend((1..=20).map(|line| finding(line, ConflictKind::Irreversible)));
+        let shown = lines(&findings);
+        assert_eq!(shown.len(), 5 + 1 + 20 + 1);
+        assert!(shown.contains(&"a:201: the spelling \"aCme\" is not covered".to_owned()));
+        assert!(
+            shown.contains(
+                &"... and 195 more places: already contains the alias \"Norv\"".to_owned()
+            )
+        );
     }
 }

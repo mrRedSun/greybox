@@ -2,14 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use aho_corasick::{AhoCorasick, MatchKind};
-use serde::Deserialize;
-
 use crate::forms;
+use aho_corasick::{AhoCorasick, MatchKind};
 
 /// One configured replacement.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TermSpec {
     /// The term as it appears in the real repository.
     pub real: String,
@@ -17,7 +14,6 @@ pub struct TermSpec {
     pub alias: String,
     /// Match this spelling only. For short prefixes such as `acm_`, whose
     /// variants would hit unrelated words.
-    #[serde(default)]
     pub exact: bool,
 }
 
@@ -154,37 +150,42 @@ fn line_at(text: &str, offset: usize) -> usize {
     text.bytes().take(offset).filter(|byte| *byte == b'\n').count() + 1
 }
 
-fn validate(specs: &[TermSpec]) -> Result<(), LexiconError> {
+/// Everything that is wrong with a list of terms.
+fn problems(specs: &[TermSpec]) -> Vec<LexiconError> {
+    let unusable = specs
+        .iter()
+        .flat_map(|spec| [&spec.real, &spec.alias])
+        .filter(|term| !usable(term))
+        .map(|term| LexiconError::Unusable(term.clone()));
     let mut reals = HashSet::new();
+    let repeated = specs
+        .iter()
+        .filter(|spec| usable(&spec.real) && !reals.insert(&spec.real))
+        .map(|spec| LexiconError::Repeated(spec.real.clone()));
     let mut aliases: HashMap<String, &TermSpec> = HashMap::new();
-    for spec in specs {
-        for term in [&spec.real, &spec.alias] {
-            if !usable(term) {
-                return Err(LexiconError::Unusable(term.clone()));
-            }
-        }
-        if !reals.insert(&spec.real) {
-            return Err(LexiconError::Repeated(spec.real.clone()));
-        }
-        if let Some(other) = aliases.insert(spec.alias.to_lowercase(), spec)
-            && other.real.to_lowercase() != spec.real.to_lowercase()
-        {
-            return Err(LexiconError::SharedAlias {
-                first: other.real.clone(),
-                second: spec.real.clone(),
-                alias: spec.alias.clone(),
-            });
-        }
-    }
-    for spec in specs {
-        if let Some(other) = specs.iter().find(|other| other.occurs_in(&spec.alias)) {
-            return Err(LexiconError::AliasRevealsReal {
+    let shared = specs.iter().filter(|spec| usable(&spec.alias)).filter_map(|spec| {
+        let first = *aliases.entry(spec.alias.to_lowercase()).or_insert(spec);
+        (first.real.to_lowercase() != spec.real.to_lowercase()).then(|| LexiconError::SharedAlias {
+            first: first.real.clone(),
+            second: spec.real.clone(),
+            alias: spec.alias.clone(),
+        })
+    });
+    let revealing = specs.iter().filter(|spec| usable(&spec.alias)).flat_map(|spec| {
+        specs.iter().filter(|other| usable(&other.real) && other.occurs_in(&spec.alias)).map(
+            |other| LexiconError::AliasRevealsReal {
                 alias: spec.alias.clone(),
                 real: other.real.clone(),
-            });
+            },
+        )
+    });
+    let mut found = Vec::new();
+    for problem in unusable.chain(repeated).chain(shared).chain(revealing) {
+        if !found.contains(&problem) {
+            found.push(problem);
         }
     }
-    Ok(())
+    found
 }
 
 impl Lexicon {
@@ -194,9 +195,30 @@ impl Lexicon {
     /// [`Lexicon::audit`] reports a text that uses one of them.
     ///
     /// # Errors
-    /// When a term is unusable or two terms contradict each other.
-    pub fn compile(specs: &[TermSpec]) -> Result<Self, LexiconError> {
-        validate(specs)?;
+    /// All terms that are unusable or contradict each other.
+    pub fn compile(specs: &[TermSpec]) -> Result<Self, Vec<LexiconError>> {
+        let problems = problems(specs);
+        if problems.is_empty() {
+            Self::build(specs).map_err(|error| vec![error])
+        } else {
+            Err(problems)
+        }
+    }
+
+    /// The terms that can be used together, without those that contradict an
+    /// earlier one.
+    #[must_use]
+    pub fn sound(specs: &[TermSpec]) -> Vec<TermSpec> {
+        specs.iter().fold(Vec::new(), |mut kept, spec| {
+            kept.push(spec.clone());
+            if !problems(&kept).is_empty() {
+                kept.pop();
+            }
+            kept
+        })
+    }
+
+    fn build(specs: &[TermSpec]) -> Result<Self, LexiconError> {
         let exact = specs.iter().map(|spec| (spec.real.clone(), spec.alias.clone()));
         let derived = specs.iter().flat_map(TermSpec::pairs);
         let mut seen_reals = HashSet::new();

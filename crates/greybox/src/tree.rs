@@ -178,11 +178,7 @@ impl Tree {
         };
         tree.add(Path::new(""))?;
         for path in include {
-            let prefix = Path::new(path);
-            if !root.join(prefix).join(".git").exists() {
-                bail!("repos.include: {path:?} is not a repository");
-            }
-            tree.add(prefix)?;
+            tree.add(Path::new(path))?;
         }
         tree.discover(Path::new(""))?;
         for repository in &mut tree.repositories {

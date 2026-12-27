@@ -8,6 +8,7 @@ mod config;
 mod curtain;
 mod forms;
 mod lexicon;
+mod reading;
 
 pub use config::{Config, ConfigError, Files, Replacement, Repos, Run, Skills};
 pub use curtain::{Content, Curtain, CurtainError, classify};
