@@ -257,7 +257,8 @@ pub fn print(project: &Project, report: &Report) {
         return;
     }
     say(format_args!(
-        "\n{} problems. Choose another alias, add a spelling as its own term, or hide the file in {}:",
+        "\n{} problems. Choose another alias, add a spelling as its own term with exact = true, \
+         or hide the file, in {}:",
         report.findings.len(),
         crate::project::CONFIG_FILE
     ));

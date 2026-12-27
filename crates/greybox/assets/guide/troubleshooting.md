@@ -14,7 +14,7 @@ another one with `--name`.
 could not be told apart from the translated name. Choose another alias.
 
 **the spelling is not covered.** Add the spelling as a term of its own, with
-an alias in the same style.
+`exact = true` and an alias in the same style.
 
 **does not translate back.** Two terms or aliases overlap in this place. Make
 the longer name a term of its own.

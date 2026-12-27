@@ -87,6 +87,7 @@ mod tests {
         Lexicon::compile(&[TermSpec {
             real: "Dyson".into(),
             alias: "Myson".into(),
+            exact: false,
         }])
         .unwrap()
     }

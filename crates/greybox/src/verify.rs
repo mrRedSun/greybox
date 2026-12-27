@@ -85,6 +85,23 @@ fn untranslated(project: &Project, changes: &[Changes]) -> Result<Vec<PathBuf>> 
     Ok(found)
 }
 
+/// Whether a directory holds downloaded packages, in which short terms occur
+/// by chance. What the agent did is recorded elsewhere.
+fn is_package_cache(path: &Path) -> bool {
+    const CACHES: [&str; 9] = [
+        "go/pkg/mod",
+        ".cache/go-build",
+        ".cargo/registry",
+        ".npm/_cacache",
+        ".bun/install/cache",
+        ".cache/pip",
+        ".cache/uv",
+        "node_modules",
+        "site-packages",
+    ];
+    CACHES.iter().any(|cache| path.ends_with(cache))
+}
+
 /// Files of the sandbox in which a real term occurs.
 fn traces(project: &Project, directory: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
     let Ok(listing) = std::fs::read_dir(directory) else {
@@ -101,7 +118,9 @@ fn traces(project: &Project, directory: &Path, found: &mut Vec<PathBuf>) -> Resu
         if named {
             found.push(path);
         } else if kind.is_dir() {
-            traces(project, &path, found)?;
+            if !is_package_cache(&path) {
+                traces(project, &path, found)?;
+            }
         } else if kind.is_file()
             && let Ok(mut file) = File::open(&path)
             && inspect(&mut file, &project.lexicon, 0)? == Inspection::Telling
@@ -149,12 +168,16 @@ fn seeded(project: &Project, path: &Path) -> bool {
 }
 
 fn section(title: &str, lines: impl IntoIterator<Item = String>) -> bool {
+    const MOST: usize = 40;
     let lines: Vec<String> = lines.into_iter().collect();
     if !lines.is_empty() {
         say(format_args!("\n{title}"));
     }
-    for line in &lines {
+    for line in lines.iter().take(MOST) {
         say(format_args!("  {line}"));
+    }
+    if lines.len() > MOST {
+        say(format_args!("  ... and {} more", lines.len() - MOST));
     }
     !lines.is_empty()
 }

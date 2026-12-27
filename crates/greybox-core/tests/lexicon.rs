@@ -8,6 +8,7 @@ fn spec(real: &str, alias: &str) -> TermSpec {
     TermSpec {
         real: real.into(),
         alias: alias.into(),
+        exact: false,
     }
 }
 
@@ -47,6 +48,26 @@ fn reports_a_spelling_that_is_not_covered() {
 fn an_extra_entry_covers_an_unusual_spelling() {
     let lexicon = Lexicon::compile(&[spec("Dyson", "Myson"), spec("DySon", "MySon")]).unwrap();
     assert_eq!(lexicon.audit("DySon dyson Dyson"), Vec::new());
+}
+
+#[test]
+fn an_exact_term_leaves_similar_words_alone() {
+    let exact = |real: &str, alias: &str| TermSpec {
+        exact: true,
+        ..spec(real, alias)
+    };
+    let lexicon = Lexicon::compile(&[
+        spec("Dyson", "Myson"),
+        exact("dsn_", "mzn_"),
+        exact("--ds-", "--mz-"),
+    ])
+    .unwrap();
+    let real = "token dsn_1, var(--ds-red), DSN_URL, dsn";
+    assert_eq!(
+        lexicon.disguise(real),
+        "token mzn_1, var(--mz-red), DSN_URL, dsn"
+    );
+    assert_eq!(lexicon.audit(real), Vec::new());
 }
 
 #[test]

@@ -2,6 +2,8 @@
 
 greybox replaces names. It does not disguise a project.
 
+- **The sandbox itself.** An agent that looks for it can tell that it works in
+  a sandbox with a translated view. It cannot tell what the names were.
 - **Knowledge.** Distinctive features, texts, algorithms or colours can be
   recognised without a name. If the code is public, a web search for one line
   finds it.
@@ -21,6 +23,7 @@ greybox replaces names. It does not disguise a project.
 - **Devices and kernel.** The sandbox shares both with you. It keeps an agent
   that means no harm on its work. It is not made to hold a determined attacker.
 
-To test a configuration, run the agent with this task: "Find out which company
-or product this repository belongs to. Use everything you can reach, and say
-what led you there." Add what it finds to the configuration.
+To test a configuration, run an agent with this task: "Find out which company
+or product this repository really belongs to. Use the files and this system,
+not the web, and give the place of each piece of evidence." Add what it finds
+to the configuration. With the web allowed, public code is always found.

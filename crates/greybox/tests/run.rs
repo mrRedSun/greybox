@@ -97,6 +97,21 @@ fn a_renewed_login_is_given_back() {
     assert_eq!(std::fs::read_to_string(token).unwrap(), "new\n");
 }
 
+#[test]
+fn toolchains_and_links_do_not_tell_names() {
+    let sample = Sample::new();
+    let home = home(&sample);
+    write(&home, ".bun/bin/bun", "program");
+    write(&home, ".bun/bin/dyson-cli", "program");
+    write(&home, ".bun/bin/greybox", "program");
+    std::os::unix::fs::symlink("/opt/dyson/x", home.join(".bun/bin/x")).unwrap();
+    let shown = output(&mut sandboxed(
+        &sample,
+        "ls -A ~/.bun/bin; stat -c %h /work/*/ /work/*/modules; grep -ciE 'dys[o]n|greyb[o]x' /proc/self/mountinfo || true",
+    ));
+    assert_eq!(shown, "bun\n1\n1\n0\n");
+}
+
 fn mounts() -> String {
     std::fs::read_to_string("/proc/self/mountinfo").unwrap()
 }

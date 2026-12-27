@@ -8,6 +8,13 @@
 # [[terms]]
 # real = "Acme Cloud"
 # alias = "North Peak"
+#
+# For an odd spelling or a short prefix, match exactly this and nothing else:
+#
+# [[terms]]
+# real = "acm_"
+# alias = "nrt_"
+# exact = true
 {suggestions}
 [files]
 # Larger text files are treated like binary files.

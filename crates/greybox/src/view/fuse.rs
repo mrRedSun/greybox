@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use fuser::{
     BackgroundSession, Config, Errno, FileAttr, FileHandle, FileType, Filesystem, FopenFlags,
     Generation, INodeNo, LockOwner, Mode, MountOption, OpenAccMode, OpenFlags, Owner, RenameFlags,
@@ -48,6 +48,10 @@ impl Attributes {
         attributes.ino = INodeNo(inode);
         attributes.size = self.size;
         attributes.blocks = self.size.div_ceil(512);
+        if self.metadata.is_dir() {
+            // "Not counted". The real number would tell of hidden directories.
+            attributes.nlink = 1;
+        }
         if let Some(modified) = self.modified {
             attributes.mtime = modified;
             attributes.ctime = SystemTime::now();
@@ -477,25 +481,79 @@ impl Filesystem for Adapter {
     }
 }
 
+fn settings(unmounts_itself: bool) -> Config {
+    let mut config = Config::default();
+    config.mount_options = vec![
+        MountOption::FSName("work".to_owned()),
+        MountOption::DefaultPermissions,
+        MountOption::NoDev,
+        MountOption::NoSuid,
+    ];
+    if unmounts_itself {
+        config.mount_options.push(MountOption::AutoUnmount);
+    }
+    config.n_threads = Some(8);
+    config.clone_fd = true;
+    config
+}
+
 /// Mounts a view. It ends when the returned session is dropped.
 ///
 /// # Errors
 /// When FUSE is not available or refuses the mount point.
 pub fn mount(view: View, target: &Path) -> Result<BackgroundSession> {
-    let mut config = Config::default();
-    config.mount_options = vec![
-        MountOption::FSName("work".to_owned()),
-        MountOption::AutoUnmount,
-        MountOption::DefaultPermissions,
-        MountOption::NoDev,
-        MountOption::NoSuid,
-    ];
-    config.n_threads = Some(8);
-    config.clone_fd = true;
-    fuser::spawn_mount(Adapter(Arc::new(view)), target, &config).with_context(|| {
-        format!(
-            "cannot mount at {}; FUSE needs /dev/fuse and the fuse3 package",
-            target.display()
+    let view = Arc::new(view);
+    let attempt = |unmounts_itself| {
+        fuser::spawn_mount(
+            Adapter(Arc::clone(&view)),
+            target,
+            &settings(unmounts_itself),
         )
-    })
+    };
+    attempt(true)
+        .or_else(|error| {
+            // Before fuse3 3.15, only root's mounts can end with a killed
+            // process. `release_stale` clears what such a process left.
+            if error.kind() == io::ErrorKind::InvalidInput {
+                attempt(false)
+            } else {
+                Err(error)
+            }
+        })
+        .with_context(|| {
+            format!(
+                "cannot mount at {}; FUSE needs /dev/fuse and the fuse3 package",
+                target.display()
+            )
+        })
+}
+
+/// Unmounts a view whose process was killed.
+///
+/// # Errors
+/// When the directory stays unusable.
+pub fn release_stale(target: &Path) -> Result<()> {
+    const PATIENCE: u32 = 40;
+    let is_stale = || {
+        std::fs::metadata(target).is_err_and(|error| {
+            error.raw_os_error() == Some(rustix::io::Errno::NOTCONN.raw_os_error())
+        })
+    };
+    // The helper of the killed process may be unmounting at this moment, so
+    // only the result counts, not whether this attempt had anything to do.
+    for _ in 0..PATIENCE {
+        if !is_stale() {
+            return Ok(());
+        }
+        std::process::Command::new("fusermount3")
+            .args(["-u", "-z", "-q", "--"])
+            .arg(target)
+            .status()
+            .context("cannot start fusermount3")?;
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    bail!(
+        "{} is left from an earlier run and cannot be unmounted",
+        target.display()
+    )
 }

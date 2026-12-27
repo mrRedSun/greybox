@@ -14,18 +14,37 @@ One entry covers letter case and separators: `Acme Cloud`, `acme-cloud`,
 `acmecloud`. It applies to contents, file and directory names, link targets,
 the task, and the repository's own path.
 
-How to choose:
+    [[terms]]
+    real = "acm_"
+    alias = "nrt_"
+    exact = true
+
+With `exact = true`, a term covers this spelling only. Use it for abbreviations
+and for odd spellings that `check` reports, such as `ACMEcloud`.
+
+How to choose terms:
 
 - List every identifying name: company, product, internal code names, the
   organisation on the code host, domains, package scopes, bundle identifiers.
   Search README, package manifests, licence headers and CI files.
-- Give the alias as many words as the term. Otherwise some spellings of the
-  term would share one alias; `check` reports those that occur.
-- Choose an alias that occurs nowhere in the repository, not even inside other
-  words, and that sounds ordinary for the kind of project.
+- Then look for abbreviations, which are easy to miss: prefixes of tokens
+  (`acm_live_`), CSS variables (`--ac-`), environment variables, error codes,
+  database tables, HTTP headers. Enter them as exact terms.
+- Look at logos as code, too: an SVG path or a component named after the
+  picture tells what the name was. Hide or replace such files.
 - Terms are matched inside longer words. A short term such as `art` also hits
-  `start`; use a longer form instead.
-- An odd spelling such as `ACMEcloud` needs an entry of its own.
+  `start`; use a longer or an exact form.
+
+How to choose aliases:
+
+- As many words as the term. Otherwise some spellings of the term would share
+  one alias; `check` reports those that occur.
+- Found nowhere in the repository, not even inside other words.
+- Ordinary for the kind of project, and without a resemblance to the term. The
+  pattern "title, colour, noun" for an owner of the same pattern is a hint.
+- With the same first letter as the term. Formatters sort imports by name, and
+  an alias from another part of the alphabet makes a formatter move lines
+  that are right in the real files.
 
 ## Files
 
@@ -45,7 +64,9 @@ How to choose:
   packages from a private registry, which cannot be installed under an alias.
   Seeding `.env` gives the agent the secrets in it; prefer test values.
 - `replace` shows another file in place of one that cannot be translated. The
-  sandbox cannot write to it.
+  sandbox cannot write to it. Use a plausible picture: an empty one shows that
+  something was taken out. A file that the build needs has to be replaced, not
+  hidden.
 
 ## Skills
 

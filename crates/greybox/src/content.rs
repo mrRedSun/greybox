@@ -71,6 +71,7 @@ mod tests {
         let spec = TermSpec {
             real: "Dyson".into(),
             alias: "Myson".into(),
+            exact: false,
         };
         let lexicon = Lexicon::compile(&[spec]).unwrap();
         let mut file = tempfile::tempfile().unwrap();

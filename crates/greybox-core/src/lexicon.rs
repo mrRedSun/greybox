@@ -15,6 +15,34 @@ pub struct TermSpec {
     pub real: String,
     /// What a sandbox shows in its place.
     pub alias: String,
+    /// Match this spelling only. For short prefixes such as `acm_`, whose
+    /// variants would hit unrelated words.
+    #[serde(default)]
+    pub exact: bool,
+}
+
+impl TermSpec {
+    fn needles(&self) -> Vec<String> {
+        if self.exact {
+            Vec::new()
+        } else {
+            forms::needles(&self.real)
+        }
+    }
+
+    fn pairs(&self) -> Vec<(String, String)> {
+        if self.exact {
+            Vec::new()
+        } else {
+            forms::paired(&self.real, &self.alias)
+        }
+    }
+
+    /// Whether a text with this term in it would tell the term.
+    fn occurs_in(&self, text: &str) -> bool {
+        let lower = text.to_lowercase();
+        text.contains(&self.real) || self.needles().iter().any(|needle| lower.contains(needle))
+    }
 }
 
 /// Why a list of terms cannot be used.
@@ -134,17 +162,11 @@ fn validate(specs: &[TermSpec]) -> Result<(), LexiconError> {
         }
     }
     for spec in specs {
-        let alias = spec.alias.to_lowercase();
-        for other in specs {
-            if forms::needles(&other.real)
-                .iter()
-                .any(|needle| alias.contains(needle))
-            {
-                return Err(LexiconError::AliasRevealsReal {
-                    alias: spec.alias.clone(),
-                    real: other.real.clone(),
-                });
-            }
+        if let Some(other) = specs.iter().find(|other| other.occurs_in(&spec.alias)) {
+            return Err(LexiconError::AliasRevealsReal {
+                alias: spec.alias.clone(),
+                real: other.real.clone(),
+            });
         }
     }
     Ok(())
@@ -163,9 +185,7 @@ impl Lexicon {
         let exact = specs
             .iter()
             .map(|spec| (spec.real.clone(), spec.alias.clone()));
-        let derived = specs
-            .iter()
-            .flat_map(|spec| forms::paired(&spec.real, &spec.alias));
+        let derived = specs.iter().flat_map(TermSpec::pairs);
         let mut seen_reals = HashSet::new();
         let mut seen_aliases = HashSet::new();
         let (reals, aliases): (Vec<String>, Vec<String>) = exact
@@ -179,7 +199,7 @@ impl Lexicon {
             .unzip();
         let needles: Vec<Vec<u8>> = specs
             .iter()
-            .flat_map(|spec| forms::needles(&spec.real))
+            .flat_map(TermSpec::needles)
             .flat_map(|needle| [utf16(&needle), needle.into_bytes()])
             .collect();
         let any_real = AhoCorasick::builder()

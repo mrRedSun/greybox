@@ -13,7 +13,8 @@ It exits with 0 when the mapping held, and with 1 when something needs a look:
 - **Noted during the last run**: for example, the agent wrote a real term.
 - **A real term occurs in the sandbox**: read the file. Either the agent
   guessed the name, or something told it. Find out what, and extend the
-  configuration before the next run.
+  configuration before the next run. Short terms can also match by chance.
+  Downloaded packages are not searched.
 - **Made at a hidden path**: such files did not reach the checkout. Copy what
   you need by hand.
 
@@ -26,6 +27,7 @@ acronym or a pun. Therefore continue:
    what the sandbox installed. Check that new dependencies really exist.
 3. Run the project's full checks in the checkout. Results from the sandbox were
    obtained with other names, so snapshots, hashes and sort orders can differ.
+   If the agent ran a formatter, look for imports that were only reordered.
 4. Compare the result with the task, point by point. Trust the difference over
    the agent's report.
 5. Correct small things yourself. For more, run the agent again in the same

@@ -33,6 +33,14 @@ fn digest(parts: [&[u8]; 2]) -> u64 {
         })
 }
 
+fn create(directory: &Path) -> Result<()> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)
+        .with_context(|| format!("cannot create {}", directory.display()))
+}
+
 fn base() -> Result<PathBuf> {
     let variable = |name| std::env::var_os(name).filter(|value| !value.is_empty());
     if let Some(chosen) = variable("GREYBOX_STATE_DIR") {
@@ -42,7 +50,8 @@ fn base() -> Result<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| variable("HOME").map(|home| Path::new(&home).join(".local/state")));
     match state {
-        Some(state) => Ok(state.join("greybox")),
+        // The kernel shows this path inside the sandbox, so it is neutral.
+        Some(state) => Ok(state.join("workspaces")),
         None => bail!("neither HOME nor GREYBOX_STATE_DIR is set"),
     }
 }
@@ -64,13 +73,7 @@ impl State {
     /// # Errors
     /// When the sandbox is in use or a directory cannot be created.
     pub fn acquire(&self) -> Result<Lock> {
-        for directory in [self.private(), self.home(), self.view()] {
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(&directory)
-                .with_context(|| format!("cannot create {}", directory.display()))?;
-        }
+        create(&self.directory)?;
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -79,7 +82,13 @@ impl State {
             .open(self.directory.join("lock"))
             .context("cannot open the lock file")?;
         match file.try_lock() {
-            Ok(()) => Ok(Lock { _file: file }),
+            Ok(()) => {
+                crate::view::release_stale(&self.view())?;
+                for directory in [self.private(), self.home(), self.view()] {
+                    create(&directory)?;
+                }
+                Ok(Lock { _file: file })
+            }
             Err(TryLockError::WouldBlock) => bail!(
                 "this sandbox is in use; wait for it to end, or start another one with --name"
             ),
@@ -118,11 +127,7 @@ impl State {
     /// When it cannot be created.
     pub fn scratch(&self) -> Result<PathBuf> {
         let directory = self.directory.join("scratch");
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&directory)
-            .with_context(|| format!("cannot create {}", directory.display()))?;
+        create(&directory)?;
         Ok(directory)
     }
 

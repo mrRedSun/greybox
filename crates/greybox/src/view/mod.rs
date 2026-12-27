@@ -27,7 +27,7 @@ use crate::tree::Place;
 use document::{Body, Document, Stamp, overwrite};
 use nodes::Nodes;
 
-pub use fuse::mount;
+pub use fuse::{mount, release_stale};
 
 /// How long the kernel may rely on what it knows. The real checkout can
 /// change from outside; the sandbox's own files cannot.

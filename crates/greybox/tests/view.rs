@@ -316,3 +316,27 @@ fn git_can_work_on_the_checkout_while_it_is_mounted() {
     git(&sample.root(), &["commit", "-qm", "new"]);
     assert_eq!(mount.read("src/new.ts"), "Myson\n");
 }
+
+#[test]
+fn a_killed_process_does_not_block_the_next_run() {
+    let sample = Sample::new();
+    let state = sample.directory.path().join("state");
+    let mut process = std::process::Command::new(env!("CARGO_BIN_EXE_greybox"))
+        .current_dir(sample.root())
+        .env("GREYBOX_STATE_DIR", &state)
+        .arg("mount")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut first = [0; 7];
+    process
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut first)
+        .unwrap();
+    assert_eq!(&first, b"Mounted");
+    process.kill().unwrap();
+    process.wait().unwrap();
+    sample.greybox(&["run", "--", "true"]).assert().success();
+}

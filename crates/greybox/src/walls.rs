@@ -1,5 +1,6 @@
 //! The isolated environment, as arguments for bubblewrap.
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -53,12 +54,15 @@ pub struct Walls {
     _arguments: std::fs::File,
 }
 
-#[derive(Debug, Default)]
-struct Arguments(Vec<OsString>);
+#[derive(Debug)]
+struct Arguments<'a> {
+    list: Vec<OsString>,
+    lexicon: &'a Lexicon,
+}
 
-impl Arguments {
+impl Arguments<'_> {
     fn add<const N: usize>(&mut self, parts: [&OsStr; N]) {
-        self.0.extend(parts.map(OsStr::to_owned));
+        self.list.extend(parts.map(OsStr::to_owned));
     }
 
     fn read_only(&mut self, outside: &Path, inside: &Path) {
@@ -73,38 +77,86 @@ impl Arguments {
         self.add(["--tmpfs".as_ref(), inside.as_ref()]);
     }
 
-    /// Covers a path whose name or content has a real term.
-    fn cover(&mut self, path: &Path) {
-        if path.is_dir() {
-            self.empty(path);
-        } else {
-            self.read_only(Path::new("/dev/null"), path);
+    /// Hides what was found in `outside`, which is shared as `inside`.
+    fn conceal(&mut self, outside: &Path, inside: &Path, found: &[Telling]) -> Result<()> {
+        let place = |path: &Path| path.strip_prefix(outside).map(|rest| inside.join(rest));
+        let parents: BTreeSet<&Path> = found
+            .iter()
+            .filter_map(|telling| match telling {
+                Telling::Name(path) => path.parent(),
+                Telling::Content(_) => None,
+            })
+            .collect();
+        // A name can only be hidden by building its directory anew. Sorted, a
+        // directory comes before those inside it.
+        for parent in parents {
+            self.empty(&place(parent)?);
+            for entry in std::fs::read_dir(parent)?.flatten() {
+                let path = entry.path();
+                if tells_name(self.lexicon, &path) {
+                    continue;
+                }
+                if path.is_symlink() {
+                    let target = std::fs::read_link(&path)?;
+                    self.add([
+                        "--symlink".as_ref(),
+                        target.as_ref(),
+                        place(&path)?.as_ref(),
+                    ]);
+                } else {
+                    self.read_only(&path, &place(&path)?);
+                }
+            }
         }
+        for telling in found {
+            if let Telling::Content(path) = telling {
+                self.read_only(Path::new("/dev/null"), &place(path)?);
+            }
+        }
+        Ok(())
     }
 }
 
+/// Something outside the repository that would give a term away.
+#[derive(Debug)]
+enum Telling {
+    /// By its own name, or as a link by the name of its target.
+    Name(PathBuf),
+    Content(PathBuf),
+}
+
+/// Whether a name has a real term, or is that of this program, whose public
+/// description says what it does.
+fn tells_name(lexicon: &Lexicon, path: &Path) -> bool {
+    let tells = |name: &OsStr| {
+        lexicon.find_real(name.as_bytes()).is_some()
+            || name.to_str().is_some_and(|name| name.contains("greybox"))
+    };
+    path.file_name().is_some_and(tells)
+        || std::fs::read_link(path).is_ok_and(|target| tells(target.as_os_str()))
+}
+
 /// Fails with advice when bubblewrap cannot work here.
-fn try_bubblewrap() -> Result<()> {
+fn try_bubblewrap(lexicon: &Lexicon) -> Result<()> {
+    let mut arguments = Arguments {
+        list: Vec::new(),
+        lexicon,
+    };
+    arguments.add(["--unshare-user", "--unshare-pid"].map(OsStr::new));
+    programs(&mut arguments)?;
     let output = Command::new("bwrap")
-        .args([
-            "--unshare-user",
-            "--unshare-pid",
-            "--ro-bind",
-            "/",
-            "/",
-            "--proc",
-            "/proc",
-            "true",
-        ])
+        .args(&arguments.list)
+        .arg("/usr/bin/true")
         .stdin(Stdio::null())
         .output();
     match output {
         Ok(output) if output.status.success() => Ok(()),
         Ok(output) => {
-            bail!(
-                "{}\n{NAMESPACE_HELP}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )
+            let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            if message.contains("uid map") || message.contains("namespace") {
+                bail!("{message}\n{NAMESPACE_HELP}");
+            }
+            bail!("bubblewrap does not work here: {message}")
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             bail!("bubblewrap is not installed; install the package `bubblewrap`")
@@ -114,8 +166,8 @@ fn try_bubblewrap() -> Result<()> {
 }
 
 /// Finds paths below `directory` whose name, or content if `contents` is set,
-/// has a real term. Nothing below a found directory is reported again.
-fn telling(directory: &Path, depth: usize, contents: bool, lexicon: &Lexicon) -> Vec<PathBuf> {
+/// would give a term away. Nothing below a found directory is reported again.
+fn telling(directory: &Path, depth: usize, contents: bool, lexicon: &Lexicon) -> Vec<Telling> {
     const LARGEST: u64 = 1 << 20;
     // What cannot be read here cannot be read in the sandbox either.
     let Ok(listing) = std::fs::read_dir(directory) else {
@@ -125,37 +177,31 @@ fn telling(directory: &Path, depth: usize, contents: bool, lexicon: &Lexicon) ->
         .flatten()
         .flat_map(|entry| {
             let path = entry.path();
-            let kind = entry.file_type().ok();
-            let named = lexicon.find_real(entry.file_name().as_bytes()).is_some();
-            let holds = || {
-                contents
-                    && path
-                        .metadata()
-                        .is_ok_and(|found| found.is_file() && found.len() <= LARGEST)
-                    && std::fs::read(&path).is_ok_and(|bytes| lexicon.find_real(&bytes).is_some())
-            };
-            if named || holds() {
-                // A link cannot be covered itself; its target is found on its own.
-                return if path.exists() && !path.is_symlink() {
-                    vec![path]
-                } else {
-                    Vec::new()
-                };
+            if tells_name(lexicon, &path) {
+                return vec![Telling::Name(path)];
             }
-            if depth > 0 && kind.is_some_and(|kind| kind.is_dir()) {
+            let Ok(kind) = entry.file_type() else {
+                return Vec::new();
+            };
+            if kind.is_dir() && depth > 0 {
                 return telling(&path, depth - 1, contents, lexicon);
             }
-            Vec::new()
+            let holds = contents
+                && kind.is_file()
+                && entry.metadata().is_ok_and(|found| found.len() <= LARGEST)
+                && std::fs::read(&path).is_ok_and(|bytes| lexicon.find_real(&bytes).is_some());
+            if holds {
+                vec![Telling::Content(path)]
+            } else {
+                Vec::new()
+            }
         })
         .collect()
 }
 
-fn system(arguments: &mut Arguments, lexicon: &Lexicon) -> Result<()> {
-    for path in ["/usr", "/etc", "/opt", "/sys", "/snap"].map(Path::new) {
-        if path.is_dir() {
-            arguments.read_only(path, path);
-        }
-    }
+/// Shares the system's programs and libraries.
+fn programs(arguments: &mut Arguments<'_>) -> Result<()> {
+    arguments.read_only(Path::new("/usr"), Path::new("/usr"));
     for path in ["/bin", "/sbin", "/lib", "/lib32", "/lib64"].map(Path::new) {
         if path.is_symlink() {
             let target = std::fs::read_link(path)?;
@@ -164,21 +210,51 @@ fn system(arguments: &mut Arguments, lexicon: &Lexicon) -> Result<()> {
             arguments.read_only(path, path);
         }
     }
-    arguments.add(["--proc", "/proc", "--dev-bind", "/dev", "/dev"].map(OsStr::new));
-    for path in ["/tmp", "/run", "/var/tmp"] {
-        arguments.empty(Path::new(path));
-    }
-    for path in ["/var/lib/dpkg", "/var/cache/fontconfig"].map(Path::new) {
+    arguments.add(["--proc", "/proc"].map(OsStr::new));
+    Ok(())
+}
+
+fn system(arguments: &mut Arguments<'_>, lexicon: &Lexicon) -> Result<()> {
+    /// Where installed software shows its name, and how deep to look.
+    const SOFTWARE: [(&str, usize); 7] = [
+        ("/usr/bin", 0),
+        ("/usr/lib", 0),
+        ("/usr/libexec", 0),
+        ("/usr/share", 1),
+        ("/usr/local", 4),
+        ("/opt", 2),
+        ("/snap", 0),
+    ];
+    programs(arguments)?;
+    for path in ["/etc", "/opt", "/sys", "/snap"].map(Path::new) {
         if path.is_dir() {
             arguments.read_only(path, path);
         }
     }
-    let covered = telling(Path::new("/etc"), 12, true, lexicon)
-        .into_iter()
-        .chain(telling(Path::new("/opt"), 2, false, lexicon))
-        .chain(telling(Path::new("/usr/local"), 4, false, lexicon));
-    for path in covered {
-        arguments.cover(&path);
+    arguments.add(["--dev-bind", "/dev", "/dev"].map(OsStr::new));
+    for path in ["/tmp", "/run", "/var/tmp"] {
+        arguments.empty(Path::new(path));
+    }
+    let packages = Path::new("/var/lib/dpkg");
+    if packages.is_dir() && telling(packages, 1, false, lexicon).is_empty() {
+        arguments.read_only(packages, packages);
+    }
+    let fonts = Path::new("/var/cache/fontconfig");
+    if fonts.is_dir() {
+        arguments.read_only(fonts, fonts);
+    }
+    let settings = Path::new("/etc");
+    arguments.conceal(settings, settings, &telling(settings, 12, true, lexicon))?;
+    for (directory, depth) in SOFTWARE {
+        let directory = Path::new(directory);
+        // A link such as /usr/lib64 is covered through its target.
+        if !directory.is_symlink() {
+            arguments.conceal(
+                directory,
+                directory,
+                &telling(directory, depth, false, lexicon),
+            )?;
+        }
     }
     // Often a link into /run, which is empty inside.
     if let Ok(resolver) = Path::new("/etc/resolv.conf").canonicalize()
@@ -191,7 +267,7 @@ fn system(arguments: &mut Arguments, lexicon: &Lexicon) -> Result<()> {
 
 /// Accounts and host names that say nothing about the user.
 fn identity(
-    arguments: &mut Arguments,
+    arguments: &mut Arguments<'_>,
     scratch: &Path,
     lexicon: &Lexicon,
     ids: (u32, u32),
@@ -262,11 +338,11 @@ fn identity(
 
 /// Shares toolchains and the agent's own program. Returns the search path.
 fn tools(
-    arguments: &mut Arguments,
+    arguments: &mut Arguments<'_>,
     project: &Project,
     home: &Path,
     program: &Path,
-) -> Vec<PathBuf> {
+) -> Result<Vec<PathBuf>> {
     let configured = project
         .config
         .run
@@ -281,11 +357,8 @@ fn tools(
         let outside = home.join(tool);
         if outside.exists() && !shared.iter().any(|known| tool.starts_with(known)) {
             arguments.read_only(&outside, &Path::new(HOME).join(tool));
-            for path in telling(&outside, 6, false, &project.lexicon) {
-                if let Ok(inside) = path.strip_prefix(home) {
-                    arguments.cover(&Path::new(HOME).join(inside));
-                }
-            }
+            let found = telling(&outside, 6, false, &project.lexicon);
+            arguments.conceal(&outside, &Path::new(HOME).join(tool), &found)?;
             shared.push(tool);
         }
     }
@@ -296,7 +369,7 @@ fn tools(
         arguments.read_only(&file, &Path::new(HOME).join(inside));
     }
     let known = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&known)
+    Ok(std::env::split_paths(&known)
         .filter_map(|directory| match directory.strip_prefix(home) {
             Ok(inside) => {
                 let used = shared.iter().any(|tool| inside.starts_with(tool))
@@ -309,7 +382,7 @@ fn tools(
                 .then_some(directory),
         })
         .chain([Path::new(HOME).join(".local/bin")])
-        .collect()
+        .collect())
 }
 
 /// Finds a program the way a shell does.
@@ -327,7 +400,7 @@ pub fn find_program(name: &str) -> Result<PathBuf> {
 
 /// Bubblewrap shows its own command line inside, so the arguments travel
 /// through a file that only it can read.
-fn pass_arguments(arguments: &Arguments, scratch: &Path) -> Result<std::fs::File> {
+fn pass_arguments(arguments: &Arguments<'_>, scratch: &Path) -> Result<std::fs::File> {
     let path = scratch.join("arguments");
     let mut file = std::fs::File::options()
         .read(true)
@@ -335,7 +408,7 @@ fn pass_arguments(arguments: &Arguments, scratch: &Path) -> Result<std::fs::File
         .create(true)
         .truncate(true)
         .open(&path)?;
-    for argument in &arguments.0 {
+    for argument in &arguments.list {
         file.write_all(argument.as_bytes())?;
         file.write_all(&[0])?;
     }
@@ -358,8 +431,8 @@ pub fn build(
     program: (&Path, &[String]),
 ) -> Result<Walls> {
     let (program, program_arguments) = program;
-    try_bubblewrap()?;
     let lexicon = &project.lexicon;
+    try_bubblewrap(lexicon)?;
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
     let scratch = state.scratch()?;
     let own = |id: u32| if id == 0 { 1000 } else { id };
@@ -369,7 +442,10 @@ pub fn build(
     );
     let runtime = PathBuf::from(format!("/run/user/{}", ids.0));
 
-    let mut arguments = Arguments::default();
+    let mut arguments = Arguments {
+        list: Vec::new(),
+        lexicon,
+    };
     arguments.add(["--unshare-user", "--unshare-pid", "--unshare-uts"].map(OsStr::new));
     arguments.add(["--unshare-cgroup-try", "--die-with-parent"].map(OsStr::new));
     arguments.add(["--hostname", HOST_NAME].map(OsStr::new));
@@ -382,7 +458,7 @@ pub fn build(
     system(&mut arguments, lexicon)?;
     identity(&mut arguments, &scratch, lexicon, ids)?;
     arguments.writable(&state.home(), Path::new(HOME));
-    let search = tools(&mut arguments, project, &home, program);
+    let search = tools(&mut arguments, project, &home, program)?;
     arguments.add(["--perms", "0700", "--dir"].map(OsStr::new));
     arguments.add([runtime.as_ref()]);
 
