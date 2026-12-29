@@ -1041,24 +1041,34 @@ impl View {
         if !self.list(path)?.is_empty() {
             return Err(Errno::NOTEMPTY.into());
         }
+        let real = match &site {
+            Site::Shared(real) => Some(real.as_path()),
+            Site::Private(_) | Site::Replaced(_) => None,
+        };
+        self.remove_emptied(path, real)?;
+        lock(&self.nodes).detach(path);
+        Ok(())
+    }
+
+    /// Removes a directory in which the sandbox sees nothing any more.
+    fn remove_emptied(&self, path: &Path, real: Option<&Path>) -> io::Result<()> {
         // Only empty directories can be left in the private counterpart.
         let stored = self.private.join(path);
         if stored.is_dir() {
             std::fs::remove_dir_all(stored)?;
         }
-        if let Site::Shared(real) = site {
-            match std::fs::remove_dir(self.real(&real)) {
+        if let Some(real) = real {
+            match std::fs::remove_dir(self.real(real)) {
                 Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
                     self.journal.note(&format!(
                         "{} was removed in the sandbox but still holds files it could not see",
                         real.display()
                     ));
-                    lock(&self.removed).insert(real);
+                    lock(&self.removed).insert(real.to_owned());
                 }
                 result => result?,
             }
         }
-        lock(&self.nodes).detach(path);
         Ok(())
     }
 
@@ -1148,6 +1158,23 @@ impl View {
                 std::fs::rename(old, new)?;
                 lock(&self.nodes).rename(from, to, is_directory);
             }
+            (Site::Shared(old), Site::Private(new)) if is_directory => {
+                if !self.can_leave(from)? {
+                    return Err(Errno::XDEV.into());
+                }
+                return self.withdraw((from, old), (to, new), metadata.permissions());
+            }
+            (Site::Shared(old), Site::Private(new)) if metadata.is_symlink() => {
+                let link = self.link_target(from)?;
+                if present(std::fs::symlink_metadata(new))?.is_some() {
+                    std::fs::remove_file(new)?;
+                }
+                std::os::unix::fs::symlink(link, new)?;
+                let mut nodes = lock(&self.nodes);
+                std::fs::remove_file(self.real(old))?;
+                nodes.rename(from, to, is_directory);
+                return Ok(());
+            }
             (Site::Shared(_) | Site::Private(_), _) if !metadata.is_file() => {
                 return Err(Errno::XDEV.into());
             }
@@ -1177,6 +1204,49 @@ impl View {
             (Site::Private(_), Site::Shared(_)) | (Site::Shared(_), Site::Private(_))
         );
         if moved_house { self.rehouse(to) } else { Ok(()) }
+    }
+
+    /// Whether everything in a directory of the checkout can become private.
+    fn can_leave(&self, path: &Path) -> io::Result<bool> {
+        for entry in self.list(path)? {
+            let path = path.join(&entry.name);
+            let can_leave = if entry.kind.is_dir() {
+                self.can_leave(&path)?
+            } else {
+                (entry.kind.is_file() || entry.kind.is_symlink())
+                    && !matches!(self.existing(&path)?.0, Site::Replaced(_))
+            };
+            if !can_leave {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Moves a directory out of the checkout. Cargo fills a new directory and
+    /// then gives it the ignored name `target`. Both ends are given as shown
+    /// and as stored.
+    fn withdraw(
+        &self,
+        (from, real): (&Path, &Path),
+        (to, stored): (&Path, &Path),
+        permissions: std::fs::Permissions,
+    ) -> io::Result<()> {
+        match std::fs::create_dir(stored) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                if std::fs::read_dir(stored)?.next().is_some() {
+                    return Err(Errno::NOTEMPTY.into());
+                }
+            }
+            result => result?,
+        }
+        for entry in self.list(from)? {
+            self.rename(&from.join(&entry.name), &to.join(&entry.name), Existing::Replace)?;
+        }
+        std::fs::set_permissions(stored, permissions)?;
+        self.remove_emptied(from, Some(real))?;
+        lock(&self.nodes).rename(from, to, true);
+        Ok(())
     }
 
     /// Moves a private file into the checkout, in one step as the sandbox

@@ -42,7 +42,7 @@ fn each_problem_is_reported() {
     let sample = Sample::new();
     sandboxed(
         &sample,
-        "printf 'MUXON\\0' > clones/image.bin; echo Qu''xon > guess.txt; echo qu''xon > ~/notes;
+        "printf 'MUXON\\0' > clones/image.bin; echo Qu''xon > guess.txt; echo qu''xon > target/notes;
          echo K=1 > .env; mkdir docs; echo K=1 > docs/.env",
     );
     std::fs::write(sample.root().join("kept.log"), "left Muxon here").unwrap();
@@ -51,7 +51,7 @@ fn each_problem_is_reported() {
         "✗ Alias \"Muxon\" is left in real files\n    kept.log:1\n    → Put the real name there: \"Quxon\"",
         "binary or large files\n    clones/image.bin\n",
         "real term written to guess.txt",
-        "/home/notes",
+        "/private/target/notes",
         "    .env\n",
         "    docs/.env\n",
         "5 points to settle",

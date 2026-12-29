@@ -15,6 +15,10 @@ const BRACKETS: &str = "write [[terms]], with double brackets, above each term";
 /// What the parser says about the second of two `[terms]`.
 const DUPLICATE: &str = "duplicate key";
 
+/// Settings of `[run]` that asked for parts of the user's system, when an agent
+/// did not have all of it. Every configuration made by then lists them.
+const GRANTED: [&str; 4] = ["home", "tools", "expose", "env"];
+
 /// A term as written, where anything can be missing.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -182,7 +186,15 @@ pub(crate) fn read(text: &str) -> (Config, Vec<ConfigError>) {
             ("files", _) => config.files = reader.table(value),
             ("skills", _) => config.skills = reader.table(value),
             ("repos", _) => config.repos = reader.table(value),
-            ("run", _) => config.run = reader.table(value),
+            ("run", _) => {
+                let mut value = value.clone();
+                if let DeValue::Table(table) = value.get_mut() {
+                    for key in GRANTED {
+                        table.remove(key);
+                    }
+                }
+                config.run = reader.table(&value);
+            }
             (unknown, _) => {
                 reader
                     .complain(key.span().start, format!("unknown section `{unknown}`, {SECTIONS}"));
@@ -191,7 +203,7 @@ pub(crate) fn read(text: &str) -> (Config, Vec<ConfigError>) {
     }
     let line = |error: &ConfigError| match error {
         ConfigError::Syntax { line, .. } | ConfigError::NoAlias { line, .. } => *line,
-        ConfigError::OutsideRepository { .. } | ConfigError::OutsideHome { .. } => usize::MAX,
+        ConfigError::OutsideRepository { .. } => usize::MAX,
     };
     reader.errors.sort_by_key(line);
     (config, reader.errors)

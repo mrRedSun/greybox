@@ -96,7 +96,7 @@ impl Fault {
                 &[*line],
                 Remedy::Alias(real.clone()),
             ),
-            ConfigError::OutsideRepository { path, .. } | ConfigError::OutsideHome { path, .. } => {
+            ConfigError::OutsideRepository { path, .. } => {
                 Self::new(text, error.to_string(), &quoting(text, &[path]), Remedy::Evident)
             }
         }

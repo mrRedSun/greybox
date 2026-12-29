@@ -1,20 +1,20 @@
 # greybox
 
-Run coding agents in a sandboxed view of a repository.
+Run coding agents in a translated view of a repository.
 
 greybox gives an agent a live view of your checkout in which the names you
-choose are replaced by neutral ones, and isolates it from the rest of your
-machine. What the agent writes is saved in your real files at once, with the
-real names restored.
+choose are replaced by neutral ones. What the agent writes is saved in your real
+files at once, with the real names restored. Your tools, caches and logins work
+as usual: greybox does not isolate the agent.
 
 ```
-your checkout                         the sandbox
+your checkout                         the view
 src/AcmeClient.ts          <->        src/NorvClient.ts
 https://api.acme.example   <->        https://api.north.example
-.git, .env, your home                 not there
+.git, .env                            not there
 ```
 
-It is made to be operated by an agent: tell yours to "run this sandboxed", and
+It is made to be operated by an agent: tell yours to "run this in greybox", and
 the installed skill explains the rest.
 
 ## Install
@@ -28,13 +28,13 @@ curl -fsSL https://raw.githubusercontent.com/mrRedSun/greybox/main/install.sh | 
 The script downloads the latest [release](https://github.com/mrRedSun/greybox/releases),
 checks its checksum, and installs to `~/.local/bin`. Set `GREYBOX_VERSION` or
 `GREYBOX_INSTALL_DIR` to choose otherwise. greybox uses `git`, `bubblewrap` and
-`fuse3`, and `xdg-dbus-proxy` for GUI programs:
+`fuse3`:
 
 ```sh
-sudo apt install git bubblewrap fuse3 xdg-dbus-proxy
+sudo apt install git bubblewrap fuse3
 ```
 
-Ubuntu 24.04 and later do not let bubblewrap create a sandbox at first. greybox
+Ubuntu 24.04 and later do not let bubblewrap change mounts at first. greybox
 then shows the command that allows it, which you run once.
 
 macOS is [planned](https://github.com/mrRedSun/greybox/issues/5).
@@ -68,20 +68,22 @@ hide = ["deploy"]
 - **Hides** Git metadata, `.env` files, chosen skills and paths, and binary
   files that contain a name. Submodules and clones inside the repository are
   covered, each with its own ignore rules.
-- **Keeps ignored files apart**: dependencies and build output live in the
-  sandbox, at the speed of the disk, and never reach your checkout.
-- **Isolates** with [bubblewrap](https://github.com/containers/bubblewrap),
-  directly on your system: no container image, no virtual machine. The agent
-  has a neutral user, host name and home, and no logins but those you lend it.
-- **Leaves tools working**: network, display, sound and GPU, so that an agent
-  can run and test GUI programs.
+- **Keeps ignored files apart**: dependencies and build output have a place of
+  their own, at the speed of the disk, and never reach your checkout.
+- **Covers the real checkout** while the agent runs, so that it does not leave
+  the view by accident. [bubblewrap](https://github.com/containers/bubblewrap)
+  does this, without a container image or a virtual machine.
+- **Leaves everything else as it is**: home directory, toolchains, package
+  caches, Docker, network and desktop, so that projects build.
 
 ## What it does not do
 
+It does not isolate. The agent runs with your rights and your logins, so limit it
+with its own permission settings. It can also find real names elsewhere on your
+machine if it looks for them.
+
 It replaces names; it does not disguise what a product does, and names drawn in
-images stay. The network is open. The walls keep a cooperative agent on its
-work and are not made for a determined attacker. `greybox guide limits` has the
-details.
+images stay. `greybox guide limits` has the details.
 
 ## Development
 

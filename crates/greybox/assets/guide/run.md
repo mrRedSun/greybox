@@ -18,57 +18,36 @@
 - `greybox run -- cat README.md` shows the real names, because output is
   translated back. To see what the agent sees, use `greybox mount`.
 
-The sandbox is the approval boundary, so start the agent in its mode without
-permission questions; nobody is there to answer them. Tell the agent to use
-its own process instead of a background server, if it has one: a server that
-already runs is outside the sandbox.
+Tell the agent to use its own process instead of a background server, if it has
+one: a server that already runs can open the real checkout.
+
+## Permissions
+
+The agent can do whatever you can: change your home directory, use your logins,
+push, publish. greybox does not hold it back. Nobody is there to answer
+questions either, so choose settings of the agent that need none and still limit
+it, such as a list of allowed commands, or its own sandbox with write access to
+the working directory. Switch its checks off only if the user agrees.
 
 ## What the agent has
 
-- The view at `/work/<repository>` as its working directory.
-- A home directory of its own, `/home/dev`, which survives between runs.
-- The system's programs, and the toolchains found in your home directory
-  (Rust, Node with nvm, Bun, Deno, Volta, mise), read-only.
-- Open network, display, sound and GPU.
+- The view as its working directory. The path ends with the translated name of
+  the repository.
+- Your home directory, environment variables, programs, toolchains, package
+  caches, logins, network and desktop, as they are.
 
-It does not have your home directory, Git metadata, or logins for code hosts,
-issue trackers and SSH. It can create a repository of its own with `git init`;
-that stays in the sandbox.
+Three things differ from your own terminal. The real checkout appears empty at its
+own path, so that the agent does not leave the view by accident. Variables that
+lead into the checkout, such as `PATH` entries, lead into the view instead. And
+the agent sees only processes of its own, which all end with it.
 
-## Logging the agent in
+`sudo` and other programs that change the user do not work. The view has no
+`.git`. The agent can create a repository with `git init`; that stays in the
+sandbox.
 
-The sandbox home starts empty. Either pass a key with `run.env`, or name the
-agent's login files in `run.home`:
-
-    [run]
-    home = ["~/.agent/auth.json"]
-
-They are copied in at each start. If the agent renews them, they are copied
-back, unless the originals changed meanwhile. Name single files: a whole
-settings directory often holds histories and instructions that mention real
-names. greybox warns about files that contain a term.
-
-An agent that keeps its login in the system's password store needs a key or a
-login of its own: run it once with `greybox run -- <agent>` and sign in there.
-Some agents use a file instead when they believe to be in an SSH session.
-
-Example that was tested, for the Antigravity CLI (`agy`):
-
-    [run]
-    home = [
-      "~/.gemini/antigravity-cli/antigravity-oauth-token-unified",
-      "~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session",
-      "~/.gemini/antigravity-cli/cache/onboarding.json",
-      "~/.gemini/antigravity-cli/settings.json",
-    ]
-    set = { SSH_CONNECTION = "127.0.0.1 1 127.0.0.1 22" }
-
-    greybox run -- agy --no-server --dangerously-skip-permissions \
-      --print-timeout 30m --print "$(cat task.md)" </dev/null
-
-A program below your home directory is available when it is the command itself
-and a single file. If it consists of several files, or is to be called by
-another program, name its directory in `run.tools`.
+The agent reads its usual settings from your home directory, including general
+instructions and histories. If these mention real names, start it with other
+settings, for example through a variable in `run.set`.
 
 ## Dependencies and build output
 
@@ -80,6 +59,8 @@ agent install dependencies, or copy them in with `files.seed`.
 Such a directory can be emptied but not deleted. `rm -rf node_modules` reports
 "Device or resource busy" after deleting the content. Set
 `direct_ignored = false` if a tool insists on deleting it.
+
+A directory that the first run creates goes through the view until the next run.
 
 Measured on one server, in milliseconds for each small file: writing 0.04 on
 the disk and 0.3 in the view, reading 0.02 on the disk and 0.3 in the view.
@@ -96,7 +77,7 @@ file yourself, the sandbox can only read that file, and `verify` says so.
 
     greybox run --name second -- <command>
 
-Each name is a sandbox of its own, with its own home and ignored files. All
+Each name is a sandbox of its own, with its own ignored files. All
 sandboxes of one checkout edit the same source files, so give agents that work
 at the same time a Git worktree each. `greybox clean --name second` deletes a
 sandbox; your checkout is not touched.
@@ -104,5 +85,5 @@ sandbox; your checkout is not touched.
 ## Only the folder
 
 `greybox mount [directory]` shows the view until Ctrl-C, for programs that
-cannot be started by greybox. There is no isolation: a program that uses it can
-read everything you can.
+cannot be started by greybox. The real checkout is not covered then, and ignored
+directories do not have the full speed of the disk.

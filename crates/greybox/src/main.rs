@@ -3,11 +3,9 @@
 mod advice;
 mod check;
 mod content;
-mod desktop;
 mod faults;
 mod guide;
 mod init;
-mod login;
 mod names;
 mod out;
 mod places;
@@ -58,7 +56,7 @@ enum Command {
         #[arg(long)]
         all: bool,
     },
-    /// Run an agent, or any command, isolated in the translated view
+    /// Run an agent, or any command, in the translated view
     Run {
         /// Which sandbox of this checkout to use
         #[arg(long, default_value = "default")]
@@ -76,7 +74,7 @@ enum Command {
         #[arg(long)]
         all: bool,
     },
-    /// Delete a sandbox's own files: home, dependencies, build output
+    /// Delete a sandbox's own files: dependencies, build output
     Clean {
         /// Which sandbox of this checkout to delete
         #[arg(long, default_value = "default")]
@@ -90,7 +88,7 @@ enum Command {
         #[arg(long, conflicts_with = "topic")]
         all: bool,
     },
-    /// Mount the translated view as a folder, without isolation, until Ctrl-C
+    /// Mount the translated view as a folder until Ctrl-C
     Mount {
         /// An existing empty directory outside the repository
         target: Option<PathBuf>,

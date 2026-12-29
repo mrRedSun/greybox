@@ -37,14 +37,6 @@ pub enum ConfigError {
         /// The offending value.
         path: String,
     },
-    /// A path must lie in the home directory.
-    #[error("{key}: {path:?} must start with \"~/\" and contain no '..'")]
-    OutsideHome {
-        /// The configuration key.
-        key: &'static str,
-        /// The offending value.
-        path: String,
-    },
 }
 
 /// The parsed configuration.
@@ -117,14 +109,6 @@ pub struct Repos {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Run {
-    /// Agent login files, copied into the sandbox home and back when renewed.
-    pub home: Vec<String>,
-    /// Programs and toolchains in the home directory, shown read-only.
-    pub tools: Vec<String>,
-    /// Further absolute paths to share with the sandbox, writable.
-    pub expose: Vec<String>,
-    /// Names of environment variables to pass on.
-    pub env: Vec<String>,
     /// Environment variables to set.
     pub set: BTreeMap<String, String>,
     /// Whether ignored directories bypass the translated view.
@@ -133,14 +117,7 @@ pub struct Run {
 
 impl Default for Run {
     fn default() -> Self {
-        Self {
-            home: Vec::new(),
-            tools: Vec::new(),
-            expose: Vec::new(),
-            env: Vec::new(),
-            set: BTreeMap::new(),
-            direct_ignored: true,
-        }
+        Self { set: BTreeMap::new(), direct_ignored: true }
     }
 }
 
@@ -152,10 +129,6 @@ fn is_inside_repository(path: &str) -> bool {
     !(path.is_empty() || path.starts_with('/') || climbs(path))
 }
 
-fn is_inside_home(path: &str) -> bool {
-    path.strip_prefix("~/").is_some_and(|rest| !rest.is_empty()) && !climbs(path)
-}
-
 /// Paths that lie outside the place their key allows.
 fn misplaced(config: &Config) -> Vec<ConfigError> {
     let replace = &config.files.replace;
@@ -165,20 +138,15 @@ fn misplaced(config: &Config) -> Vec<ConfigError> {
         ("files.replace.with", replace.iter().map(|replacement| &replacement.with).collect()),
         ("repos.include", config.repos.include.iter().collect()),
     ];
-    let in_home = [("run.home", &config.run.home), ("run.tools", &config.run.tools)];
-    let outside_repository = in_repository.into_iter().flat_map(|(key, paths)| {
-        paths
-            .into_iter()
-            .filter(|path| !is_inside_repository(path))
-            .map(move |path| ConfigError::OutsideRepository { key, path: path.clone() })
-    });
-    let outside_home = in_home.into_iter().flat_map(|(key, paths)| {
-        paths
-            .iter()
-            .filter(|path| !is_inside_home(path))
-            .map(move |path| ConfigError::OutsideHome { key, path: path.clone() })
-    });
-    outside_repository.chain(outside_home).collect()
+    in_repository
+        .into_iter()
+        .flat_map(|(key, paths)| {
+            paths
+                .into_iter()
+                .filter(|path| !is_inside_repository(path))
+                .map(move |path| ConfigError::OutsideRepository { key, path: path.clone() })
+        })
+        .collect()
 }
 
 impl Config {
@@ -243,7 +211,8 @@ seed = [\"../x\", \"/etc\"]
 path = \"a\"
 
 [run]
-home = [\"/etc/passwd\"]
+home = [\"~/.agent\"]
+sets = {}
 
 [extra]
 ";
@@ -256,10 +225,10 @@ home = [\"/etc/passwd\"]
             "line 12: invalid type: integer `1`",
             "line 12: invalid type: integer `2`",
             "line 15: missing field `with`",
-            "line 21: unknown section `extra`",
+            "line 22: unknown section `extra`",
             "files.seed: \"../x\"",
             "files.seed: \"/etc\"",
-            "run.home: \"/etc/passwd\"",
+            "line 20: unknown field `sets`",
         ] {
             assert!(
                 found.iter().any(|error| error.starts_with(expected)),
@@ -268,6 +237,15 @@ home = [\"/etc/passwd\"]
         }
         assert_eq!(found.len(), 11, "{found:#?}");
         assert_eq!(Config::read(text).0.terms.len(), 1);
+    }
+
+    #[test]
+    fn settings_from_the_time_of_isolation_are_accepted() {
+        let text = "[run]\nhome = [\"~/.agent\"]\ntools = []\nexpose = []\nenv = [\"KEY\"]\n\
+                    direct_ignored = false\n";
+        let (config, errors) = Config::read(text);
+        assert_eq!(errors, Vec::new());
+        assert!(!config.run.direct_ignored);
     }
 
     #[test]
@@ -290,9 +268,7 @@ home = [\"/etc/passwd\"]
             .iter()
             .filter_map(|error| match error {
                 ConfigError::Syntax { line, .. } => Some(*line),
-                ConfigError::NoAlias { .. }
-                | ConfigError::OutsideRepository { .. }
-                | ConfigError::OutsideHome { .. } => None,
+                ConfigError::NoAlias { .. } | ConfigError::OutsideRepository { .. } => None,
             })
             .collect();
         assert_eq!(lines, [2, 6], "{found:#?}");
@@ -307,7 +283,7 @@ home = [\"/etc/passwd\"]
 
     #[test]
     fn paths_stay_where_they_belong() {
-        for text in ["[repos]\ninclude = [\"\"]", "[run]\ntools = [\"~/a/../../b\"]"] {
+        for text in ["[repos]\ninclude = [\"\"]", "[files]\nseed = [\"a/../../b\"]"] {
             assert_eq!(errors(text).len(), 1, "{text}");
         }
     }

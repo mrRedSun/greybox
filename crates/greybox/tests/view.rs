@@ -127,6 +127,45 @@ fn an_editor_that_replaces_files_works_even_with_ignored_temporaries() {
     assert_eq!(mount.read("old.log"), "Muxon two\n");
 }
 
+/// Cargo makes its build directory this way.
+#[test]
+fn a_new_directory_can_be_renamed_to_an_ignored_one() {
+    let sample = Sample::new();
+    fs::remove_dir_all(sample.root().join("target")).unwrap();
+    let mount = sample.mount();
+    mount.shell(
+        "mkdir -p new/deep; echo Muxon > new/deep/muxon.txt; echo log > new/a.log
+         ln -s deep/muxon.txt new/link; chmod 750 new
+         python3 -c 'import os; f = open(\"new/open\", \"w\"); os.rename(\"new\", \"target\"); f.write(\"late\")'",
+    );
+    assert_eq!(mount.names("target"), ["a.log", "deep", "link", "open"]);
+    assert_eq!(
+        mount.shell("cat target/link target/open; stat -c %a target; test ! -e new"),
+        "Muxon\nlate750\n"
+    );
+    assert!(!sample.root().join("new").exists());
+    assert!(!sample.root().join("target").exists());
+    mount.shell(
+        "mkdir other full; touch other/x; mkdir -p clones/out/full; touch clones/out/full/y",
+    );
+    let refused = fs::rename(mount.view.join("other"), mount.view.join("clones/out/full"));
+    assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::DirectoryNotEmpty);
+    assert!(sample.root().join("other/x").exists());
+}
+
+/// Tools copy instead when they are told that a rename is not possible.
+#[test]
+fn a_directory_with_a_stand_in_is_not_moved_in_part() {
+    let sample = Sample::new();
+    sample.configure("[[files.replace]]\npath = \"src/logo.png\"\nwith = \"photo.png\"\n");
+    fs::write(sample.root().join("src/logo.png"), b"\x89PNG\0\0Quxon").unwrap();
+    let mount = sample.mount();
+    mount.shell("mkdir target");
+    let refused = fs::rename(mount.view.join("src"), mount.view.join("target/src"));
+    assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::CrossesDevices);
+    assert!(sample.root().join("src/QuxonClient.ts").exists());
+}
+
 #[test]
 fn mapped_memory_and_deleted_open_files_work() {
     let sample = Sample::new();

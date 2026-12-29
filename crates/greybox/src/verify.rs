@@ -120,17 +120,7 @@ fn untranslated(project: &Project, changes: &[Changes]) -> Result<Vec<PathBuf>> 
 /// Whether a directory holds downloaded packages, in which short terms occur
 /// by chance. What the agent did is recorded elsewhere.
 fn is_package_cache(path: &Path) -> bool {
-    const CACHES: [&str; 9] = [
-        "go/pkg/mod",
-        ".cache/go-build",
-        ".cargo/registry",
-        ".npm/_cacache",
-        ".bun/install/cache",
-        ".cache/pip",
-        ".cache/uv",
-        "node_modules",
-        "site-packages",
-    ];
+    const CACHES: [&str; 2] = ["node_modules", "site-packages"];
     CACHES.iter().any(|cache| path.ends_with(cache))
 }
 
@@ -245,7 +235,6 @@ fn finding_blocks(
     let journal = std::fs::read_to_string(state.journal()).unwrap_or_default();
     let notes: BTreeSet<String> = journal.lines().map(harmless).collect();
     let mut told = Vec::new();
-    traces(project, &state.home(), &mut told)?;
     traces(project, &state.private(), &mut told)?;
     let mut behind = Vec::new();
     left_behind(project, &state.private(), Path::new(""), &mut behind)?;
@@ -323,7 +312,6 @@ pub fn clean(start: &Path, name: &str) -> Result<()> {
         return Ok(());
     }
     let _lock = state.acquire()?;
-    crate::login::recover(&state)?;
     let rescued = std::fs::read_dir(state.rescued()).into_iter().flatten().count();
     if rescued > 0 {
         bail!(

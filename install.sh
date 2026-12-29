@@ -59,8 +59,6 @@ main() {
     command -v bwrap >/dev/null || missing="$missing bubblewrap"
     command -v fusermount3 >/dev/null || missing="$missing fuse3"
     [ -z "$missing" ] || echo "Install these system packages too:$missing"
-    command -v xdg-dbus-proxy >/dev/null ||
-        echo "For GUI programs in the sandbox, install xdg-dbus-proxy as well."
     echo "Next: greybox guide"
 }
 

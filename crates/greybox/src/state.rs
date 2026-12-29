@@ -50,7 +50,7 @@ fn base() -> Result<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| variable("HOME").map(|home| Path::new(&home).join(".local/state")));
     match state {
-        // The kernel shows this path inside the sandbox, so it is neutral.
+        // The agent sees this path, so it is neutral.
         Some(state) => Ok(state.join("workspaces")),
         None => bail!("neither HOME nor GREYBOX_STATE_DIR is set"),
     }
@@ -81,8 +81,12 @@ impl State {
             .context("cannot open the lock file")?;
         match file.try_lock() {
             Ok(()) => {
-                crate::view::release_stale(&self.view())?;
-                for directory in [self.private(), self.home(), self.view()] {
+                // The name below changes with the configuration.
+                let earlier = std::fs::read_dir(self.view()).into_iter().flatten().flatten();
+                for mounted in earlier.map(|entry| entry.path()).chain([self.view()]) {
+                    crate::view::release_stale(&mounted)?;
+                }
+                for directory in [self.private(), self.view()] {
                     create(&directory)?;
                 }
                 Ok(Lock { _file: file })
@@ -109,34 +113,14 @@ impl State {
         self.directory.join("private")
     }
 
-    /// The home directory inside the sandbox.
-    pub fn home(&self) -> PathBuf {
-        self.directory.join("home")
-    }
-
-    /// Copies of login files as they were lent, until they are returned.
-    pub fn lent(&self) -> PathBuf {
-        self.directory.join("lent")
-    }
-
     /// Versions of files that two programs saved at the same moment.
     pub fn rescued(&self) -> PathBuf {
         self.directory.join("rescued")
     }
 
-    /// Where the view is mounted for `greybox run`.
+    /// The directory in which the view is mounted.
     pub fn view(&self) -> PathBuf {
         self.directory.join("view")
-    }
-
-    /// Creates the directory for files that are written anew for each run.
-    ///
-    /// # Errors
-    /// When it cannot be created.
-    pub fn scratch(&self) -> Result<PathBuf> {
-        let directory = self.directory.join("scratch");
-        create(&directory)?;
-        Ok(directory)
     }
 
     /// The list of events that `greybox verify` reports.

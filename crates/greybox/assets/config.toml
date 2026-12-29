@@ -1,4 +1,4 @@
-# greybox: what a sandboxed agent sees of this repository.
+# greybox: what an agent sees of this repository.
 # Manual: `greybox guide config`. Prove changes with `greybox check`.
 
 # One entry for each name to replace. Letter case and separators follow:
@@ -41,14 +41,8 @@ hide = []
 include = []
 
 [run]
-# Login files of the agent, copied into its home directory.
-home = []
-# Toolchains and programs in your home directory, shown read-only.
-tools = []
-# Further absolute paths to share, writable.
-expose = []
-# Environment variables to pass on, by name.
-env = []
+# Environment variables to set, for example { CI = "1" }.
+set = {}
 # Give ignored directories, such as node_modules, the full speed of the disk.
-# The directory itself can then be emptied, but not deleted, in the sandbox.
+# The directory itself can then be emptied, but not deleted, in the view.
 direct_ignored = true

@@ -70,6 +70,7 @@ impl Prepared {
         let state = State::locate(project.tree.root(), name)?;
         let lock = state.acquire()?;
         let prepared = Self { project, state, lock };
+        std::fs::create_dir_all(prepared.shown_root())?;
         prepared.seed()?;
         Ok(prepared)
     }
@@ -190,7 +191,8 @@ impl Prepared {
         Ok(found.into_iter().collect())
     }
 
-    /// Where `greybox run` shows the repository inside the sandbox.
+    /// Where the view is mounted, unless the user chooses another place.
+    /// Tools name a project after its directory, so this has the shown name.
     pub fn shown_root(&self) -> PathBuf {
         let name = self
             .project
@@ -198,7 +200,7 @@ impl Prepared {
             .root()
             .file_name()
             .and_then(|name| names::shown_name(&self.project.lexicon, name));
-        Path::new("/work").join(name.as_deref().unwrap_or("project"))
+        self.state.view().join(name.as_deref().unwrap_or("project"))
     }
 
     /// Mounts the view at `target`, to be used at the path `shown`.
@@ -229,7 +231,7 @@ pub fn mount_until_stopped(start: &Path, name: &str, target: Option<&Path>) -> R
         Some(target) => target
             .canonicalize()
             .with_context(|| format!("the mount point {} must exist", target.display()))?,
-        None => prepared.state.view(),
+        None => prepared.shown_root(),
     };
     if target.starts_with(prepared.project.tree.root()) {
         bail!("the mount point must lie outside the repository");
@@ -237,7 +239,7 @@ pub fn mount_until_stopped(start: &Path, name: &str, target: Option<&Path>) -> R
     let mounted = prepared.mount(&target, target.clone())?;
     say(Tone::Good.marked(&format!("Mounted at {}", target.display())));
     say(format_args!(
-        "    This is a translated folder, without isolation. Stop with {}.",
+        "    The real checkout stays readable at its own path. Stop with {}.",
         bright("Ctrl-C")
     ));
     signals.forever().next();

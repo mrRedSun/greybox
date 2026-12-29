@@ -1,6 +1,6 @@
 [package]
 name = "greybox"
-description = "Run coding agents in a sandboxed view of a repository, with configurable term mapping"
+description = "Run coding agents in a translated view of a repository, with configurable term mapping"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,7 +16,6 @@ fuser.workspace = true
 greybox-core.workspace = true
 ignore.workspace = true
 rustix.workspace = true
-serde_json.workspace = true
 signal-hook.workspace = true
 
 [lints]

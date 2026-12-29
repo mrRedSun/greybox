@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install system packages
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap fuse3 xdg-dbus-proxy
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap fuse3
       - name: Allow bubblewrap to create namespaces
         run: |
           printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
