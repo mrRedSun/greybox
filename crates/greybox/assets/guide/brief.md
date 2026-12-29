@@ -16,7 +16,8 @@ Put into the task:
 
 Also say:
 
-- "Work only inside this directory." The walls hold anyway; this saves time.
+- "Work only inside this directory. Do not push, publish or log in anywhere."
+  Nothing else holds the agent back, apart from its own permission settings.
 - "Do not commit; there is no Git repository here."
 - Where a hidden file matters, what it contains. For example: "`.env` is
   missing; the tests need `PORT` and `DATABASE_URL`."

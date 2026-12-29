@@ -87,7 +87,7 @@ How to choose aliases:
     hide = ["deploy", "jira"]
 
 Leaves out the directories `skills/deploy` and `skills/jira` at any depth. Hide
-skills that name the company or need systems the sandbox cannot reach.
+skills that name the company or that the agent should not use.
 
 ## Nested repositories
 
@@ -101,11 +101,9 @@ an ignored directory has to be named:
 ## Run
 
     [run]
-    home = ["~/.agent/auth.json"]
-    tools = ["~/.local/share/agent"]
-    expose = ["/srv/fixtures"]
-    env = ["AGENT_API_KEY"]
     set = { CI = "1" }
     direct_ignored = true
 
-See `greybox guide run`.
+- `set` sets environment variables, with names replaced in the values. All
+  others are passed on as they are.
+- `direct_ignored` is explained in `greybox guide run`.

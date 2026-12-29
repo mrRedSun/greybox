@@ -6,8 +6,10 @@ it writes is saved in your real files at once, with the real names restored.
 
 You, the agent that reads this, are the supervisor. You prepare the mapping,
 write the task, start the other agent, and review its work. The other agent
-cannot ask you anything, and it cannot see Git history, issues, or your home
-directory.
+cannot ask you anything, and its view has no Git history.
+
+greybox replaces names. It does not isolate: the agent runs with your rights,
+your home directory, your tools and your logins. See `greybox guide limits`.
 
 ## Procedure
 
@@ -27,11 +29,12 @@ directory.
 
 - **term**: a real name. **alias**: what the sandbox shows in its place.
 - **view**: the translated repository, live in both directions.
-- **sandbox**: the isolated environment and the files that exist only there.
+- **sandbox**: a view together with the files that exist only there, such as
+  dependencies and build output. It is not a security boundary.
 
-## What the sandbox sees
+## What the view shows
 
-| Path | In the sandbox |
+| Path | In the view |
 |---|---|
 | Text files up to `max_text_bytes` | Translated, in both directions |
 | Binary and larger files without a term | As they are |

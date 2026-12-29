@@ -11,7 +11,7 @@ pub enum Topic {
     Overview,
     /// Every setting, and how to choose terms
     Config,
-    /// Starting agents, login files, tools, several sandboxes
+    /// Starting agents, their permissions, several sandboxes
     Run,
     /// Writing a task for an agent that knows nothing else
     Brief,

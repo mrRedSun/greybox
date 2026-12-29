@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 (2026-12-29)
+
+- `greybox run` no longer isolates the agent. It has your home directory, tools, package caches, logins and environment, so that projects build. Only the real checkout is covered, and names are translated as before. Limit the agent with its own permission settings.
+- `home`, `tools`, `expose` and `env` in `[run]` have no effect any more and can be deleted. `greybox clean` deletes the home directory that earlier versions kept for the agent.
+- A new directory can be renamed to an ignored name. `cargo build` failed in a fresh checkout with "Invalid cross-device link".
+- `xdg-dbus-proxy` is no longer needed.
+
 ## 0.2.1 (2026-12-28)
 
 - The entry that `greybox check` proposes for a spelling settles it also when the alias is short, and together with the other proposals.

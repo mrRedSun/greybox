@@ -1,6 +1,7 @@
-//! `greybox run`: an agent inside the walls, from its task to its report.
+//! `greybox run`: an agent in the view, from its task to its report.
 
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Child, ExitStatus, Stdio};
@@ -11,7 +12,6 @@ use anyhow::{Context, Result, bail};
 use greybox_core::Lexicon;
 use rustix::process::{Pid, Signal};
 
-use crate::login::Logins;
 use crate::names::Location;
 use crate::out::{Tone, bright, tell};
 use crate::session::Prepared;
@@ -128,7 +128,7 @@ fn converse(
     })
 }
 
-/// Runs `command` in the sandbox `name` and returns its exit code.
+/// Runs `command` in the view of the sandbox `name` and returns its exit code.
 ///
 /// # Errors
 /// When the sandbox cannot be prepared, or the program does not start.
@@ -142,16 +142,29 @@ pub fn run(start: &Path, name: &str, command: &[String]) -> Result<u8> {
     let location = Location { real: prepared.project.tree.root().to_owned(), shown: shown.clone() };
     let lexicon = Arc::new(prepared.project.lexicon.clone());
     let arguments = translated_arguments(arguments, &location, &lexicon)?;
-    let logins = Logins::lend(&prepared.project, &prepared.state)?;
     let direct = if prepared.project.config.run.direct_ignored {
         prepared.ignored_directories()?
     } else {
         Vec::new()
     };
-    let mut walls =
-        walls::build(&prepared.project, &prepared.state, &shown, &direct, (&program, &arguments))?;
-    let view = prepared.state.view();
-    let mounted = prepared.mount(&view, shown)?;
+    let mut walls = walls::build(
+        &prepared.project,
+        &prepared.state,
+        &location,
+        &direct,
+        (&program, &arguments),
+    )?;
+    if lexicon.find_real(shown.as_os_str().as_bytes()).is_some() {
+        tell(
+            Tone::Look,
+            format_args!(
+                "the view is at {}, and the agent sees the real term in this path; \
+                 set GREYBOX_STATE_DIR to a neutral directory",
+                shown.display()
+            ),
+        );
+    }
+    let mounted = prepared.mount(&shown, shown.clone())?;
 
     let streams = Streams::find();
     let mut child = walls
@@ -163,7 +176,6 @@ pub fn run(start: &Path, name: &str, command: &[String]) -> Result<u8> {
         .context("cannot start bubblewrap")?;
     let status = converse(&mut child, &location, &lexicon, !streams.input);
     drop(walls);
-    logins.give_back()?;
     mounted.end()?;
     let code = exit_code(status?);
     let tone = if code == 0 { Tone::Good } else { Tone::Bad };

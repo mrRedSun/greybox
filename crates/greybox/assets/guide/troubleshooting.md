@@ -25,12 +25,15 @@ another alias for the term that is named.
 **... has no alias.** You can list the real names alone at first: `greybox check`
 then proposes aliases for them.
 
-**The agent says it is not logged in.** Name its login file in `run.home` or
-its key in `run.env`. Look into the sandbox with
-`greybox run -- bash -c 'ls -la ~'`.
+**`sudo` does not work.** It cannot work under bubblewrap. Install what is
+missing in a terminal of your own, or use `greybox mount`.
 
-**A program is not found inside.** Only toolchains in known places are shared
-from your home directory. Name others in `run.tools`.
+**A container cannot open the folder.** Docker's service may not read a view, so
+`docker run -v "$PWD":...` fails. `docker build` works, because the client sends
+the files.
+
+**`home`, `tools`, `expose` or `env` in `[run]` have no effect.** They come from
+versions that isolated the agent. It has all of this now, so delete them.
 
 **A package with an alias in its name cannot be installed.** It comes from a
 private registry. Copy the installed package in with `files.seed`.
